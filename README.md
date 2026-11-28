@@ -16,6 +16,20 @@ The original frame's upload limitation is explicit: Wi-Fi mode is cloud control,
 
 Frame 2 needs an initial SwitchBot account connection to obtain its Bluetooth key. After that, Bluetooth-only picture delivery does not contact SwitchBot. You can choose not to retain your cloud sign-in during setup. Optional AI generation uses Cloudflare and requires internet access; uploading an existing photo does not require AI generation.
 
+## Bluetooth diagnostic build (beta.6)
+
+This branch is based on the saved beta.3 checkpoint. Wi-Fi upload and its
+single 60-second selection retry are retained; beta.4/5's advertisement
+confirmation and three-retry experiment are not included.
+
+Frame 2 Bluetooth uploads now expose acknowledged-byte progress, elapsed
+transfer time, speed, the last eight response prefixes and connection source
+when HA exposes it. Per-frame packet pacing, packet-size cap, timeout and
+attempt count can be changed through an action without restarting HA.
+Defaults preserve the original timing and packet format. See
+[Bluetooth diagnostic test](docs/BLUETOOTH-DIAGNOSTIC.md) before trying slower
+settings. No hardware compatibility fix is claimed yet.
+
 ## Install
 
 This first beta targets **Home Assistant 2026.11.0 or newer**. Older releases are not covered by its setup validation.

@@ -75,6 +75,43 @@ retry_last_cloud_selection:
       selector:
         text:
 
+set_bluetooth_transfer_options:
+  name: Set Bluetooth transfer diagnostics
+  description: Save per-frame pacing and limits for the next Frame 2 Bluetooth upload. Does not change connection mode or Wi-Fi delivery. Wait for the current operation to finish first.
+  fields:
+    frame_id:
+      required: true
+      selector:
+        text:
+    packet_delay_ms:
+      selector:
+        number:
+          min: 0
+          max: 100
+          unit_of_measurement: ms
+    block_delay_ms:
+      selector:
+        number:
+          min: 0
+          max: 500
+          unit_of_measurement: ms
+    max_packet_size:
+      selector:
+        number:
+          min: 20
+          max: 244
+    timeout_seconds:
+      selector:
+        number:
+          min: 30
+          max: 900
+          unit_of_measurement: s
+    attempts:
+      selector:
+        number:
+          min: 1
+          max: 3
+
 select_image:
   name: Select stored picture
   description: Select an existing picture using this frame's saved connection mode.

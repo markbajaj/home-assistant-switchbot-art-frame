@@ -114,3 +114,22 @@ preparation failures clearly. Frontend cache version is updated.
 Validation: 399 Python tests, 29 dashboard checks, frontend syntax and public
 file/metadata checks. Automatic delayed selection still requires hardware
 testing; Bluetooth transport remains unchanged and unresolved.
+
+
+## 0.7.3-beta.6 Bluetooth diagnostics on the beta.3 baseline
+
+This branch is based on beta.3 (fd58a29), excluding beta.4/5's passive picture
+confirmation experiments. The Wi-Fi cloud-delivery method is unchanged from
+that checkpoint. Full Bluetooth image transfer remains unverified on the
+7.1-inch firmware v2.2 / ESPHome-proxy setup.
+
+The build adds optional per-frame pacing, negotiated packet-size caps, timeout
+and attempt limits, plus acknowledged-byte progress and bounded reply traces.
+Default pacing and wire protocol are preserved. A proposed first hardware
+test uses 10 ms packet spacing, 20 ms block spacing and one 300-second attempt.
+This is a diagnostic hypothesis, not a demonstrated fix.
+
+Software validation: 406 Python tests, including packet-byte reconstruction,
+acknowledged-only progress, rejection details, bounded traces, settings
+isolation/validation, attempt budgets and real HA service registration and
+routing. The 29 dashboard checks and frontend syntax checks also pass.

@@ -173,6 +173,7 @@ class Manager:
              'baby_retained_for_local_control':bool(self.local_key),
              'download_wait':self.data.get('last_download_wait',[]),
              'last_transfer':self.data.get('last_transfer',{}),
+             'bluetooth_transfer_options':self.bluetooth_transfer_options(),
              'last_cloud_delivery':dict(self.data.get('last_cloud_delivery',{})),
              'archive_available':bool(self.data.get('last_archived_art')),
              'layout':dict(self.data.get('layout',{'orientation':'landscape','flipped':False})),
@@ -191,6 +192,26 @@ class Manager:
 
     def connection_mode(self):
         return self.data.get('connection_mode',self.config.get('connection_mode','hybrid' if self.config.get('model')=='frame1' else 'local'))
+
+    def bluetooth_transfer_options(self):
+        defaults={'packet_delay_ms':1,'block_delay_ms':0,'max_packet_size':244,
+                  'timeout_seconds':180,'attempts':3}
+        return {**defaults,**self.data.get('bluetooth_transfer_options',{})}
+
+    async def set_bluetooth_transfer_options(self,options):
+        limits={'packet_delay_ms':(0,100),'block_delay_ms':(0,500),
+                'max_packet_size':(20,244),'timeout_seconds':(30,900),'attempts':(1,3)}
+        if not options or set(options)-set(limits):raise FrameError('Choose valid Bluetooth transfer options')
+        for key,value in options.items():
+            low,high=limits[key]
+            if type(value) is not int or not low<=value<=high:raise FrameError('Invalid Bluetooth transfer option: '+key)
+        if self.config.get('model','frame2')!='frame2':raise FrameError('Transfer diagnostics are only for Frame 2')
+        if self.lock.locked():raise FrameError('A frame operation is active; wait before changing transfer options')
+        async with self.lock:
+            self.data['bluetooth_transfer_options']={**self.bluetooth_transfer_options(),**options}
+            await self.save()
+            self.last_action='Bluetooth transfer options saved for the next attempt; connection mode unchanged'
+            self.publish('ready')
 
     async def set_connection_mode(self,mode):
         if mode not in ('local','hybrid','wifi'):raise FrameError('Choose local, hybrid or wifi mode')
@@ -588,9 +609,16 @@ class Manager:
         @asynccontextmanager
         async def connection():
             frame=LocalFrame(device,self.local_key,connect)
+            if self.config.get('model','frame2')=='frame2':frame.transfer_options=self.bluetooth_transfer_options()
             try:
                 await frame.__aenter__()
                 await frame.info()
+                scanner=getattr(frame.client,'_connected_scanner',None) or getattr(getattr(frame.client,'_backend',None),'_connected_scanner',None)
+                details=getattr(device,'details',{})
+                frame.connection_details={'backend_type':type(getattr(frame.client,'_backend',frame.client)).__name__}
+                if isinstance(details,dict) and isinstance(details.get('source'),str):frame.connection_details['discovery_source']=details['source']
+                if scanner is not None:
+                    frame.connection_details.update(connected_source=str(getattr(scanner,'source','unknown')),connected_name=str(getattr(scanner,'name','unknown')))
             except (asyncio.TimeoutError,RuntimeError):
                 if getattr(frame,'client',None) and frame.client.is_connected:await frame.client.disconnect()
                 raise FrameError('Local frame connection failed. No cloud fallback was used; use Reconnect after reset if the frame was reset') from None
@@ -740,35 +768,46 @@ class Manager:
         if content is not None:
             self.publish('transferring')
             data=await self.hass.async_add_executor_job(panel_bytes,content)
-            done=0;packet_size=0;stage='connect'
+            options=self.bluetooth_transfer_options()
+            max_attempts=options['attempts']
+            done=0;packet_size=0;stage='connect';frame_ref=None
+            failures=[];attempt=0;attempt_started=time.monotonic()
+            self.last_transport='Bluetooth';self.last_storage_verified=False
+            def snapshot():
+                trace=getattr(frame_ref,'transfer_trace',{}) if frame_ref is not None else {}
+                trace=json.loads(json.dumps(trace)) if isinstance(trace,dict) else {}
+                self.data['last_transfer']={'index':index,'attempts':attempt+1,'failures':list(failures),
+                    'bytes':len(data),'acknowledged_bytes':done,'progress':done*100//len(data),
+                    'stage':stage,'packet_size':packet_size,'options':dict(options),
+                    'attempt_elapsed_seconds':round(time.monotonic()-attempt_started,2),'trace':trace}
             def progress(sent,total,size):
                 nonlocal done,packet_size
-                done=sent;packet_size=size
-                self.last_action=f'Sending artwork locally: {sent*100//total}%'
+                done=sent;packet_size=size;snapshot()
+                speed=self.data['last_transfer']['trace'].get('bytes_per_second',0)
+                self.last_action=f'Sending artwork locally: {sent*100//total}% ({sent}/{total} acknowledged bytes, {speed} bytes/s)'
                 self.publish('transferring')
-            failures=[]
-            for attempt in range(3):
-                done=0;stage='connect'
+            for attempt in range(max_attempts):
+                done=0;stage='connect';frame_ref=None;attempt_started=time.monotonic();snapshot()
                 try:
                     async with await self.local_connection() as frame:
-                        stage='download idle check'
+                        frame_ref=frame;stage='download idle check';snapshot()
                         await self.wait_native_idle(frame)
-                        stage='image transfer'
-                        await asyncio.wait_for(frame.upload_native(index,data,progress),180)
-                        stage='final storage check'
+                        stage='image transfer';snapshot()
+                        await asyncio.wait_for(frame.upload_native(index,data,progress),options['timeout_seconds'])
+                        stage='final storage check';snapshot()
                         if index not in await frame.indices():
                             raise FrameError('Bluetooth transfer finished but the picture was not confirmed in frame storage')
-                    self.data['last_transfer']={'index':index,'attempts':attempt+1,'failures':failures,'bytes':len(data)}
+                    stage='stored';snapshot()
                     await self.save();break
-                except FrameError:raise
+                except FrameError:
+                    snapshot();await self.save();raise
                 except Exception as error:
-                    failures.append({'stage':stage,'progress':done*100//len(data),'error':type(error).__name__})
-                    self.data['last_transfer']={'index':index,'attempts':attempt+1,'failures':failures,'bytes':len(data)}
-                    await self.save()
-                    if attempt==2:
-                        detail=str(error) if isinstance(error,RuntimeError) and str(error).startswith('Bluetooth image transfer ') else type(error).__name__
-                        raise FrameError(f'Bluetooth {stage} failed after 3 attempts: {detail}. Last progress {done*100//len(data)}%, packet size {packet_size}. The same local slot is reserved for retry') from None
-                    self.last_action=f'Reconnecting for local transfer attempt {attempt+2}/3; reusing the same picture slot'
+                    detail=str(error) if isinstance(error,RuntimeError) and str(error).startswith('Bluetooth image transfer ') else type(error).__name__
+                    failures.append({'stage':stage,'progress':done*100//len(data),'error':type(error).__name__,'detail':detail})
+                    snapshot();await self.save()
+                    if attempt==max_attempts-1:
+                        raise FrameError(f'Bluetooth {stage} failed after {max_attempts} attempts: {detail}. Last progress {done*100//len(data)}%, packet size {packet_size}. The same local slot is reserved for retry') from None
+                    self.last_action=f'Reconnecting for local transfer attempt {attempt+2}/{max_attempts}; reusing the same picture slot'
                     self.publish('retrying_local_transfer');await asyncio.sleep(2)
             return
         raise FrameError('The picture is not stored locally and no local source was provided; no cloud download was attempted')
@@ -1050,6 +1089,16 @@ async def async_setup(hass,config):
     hass.services.async_register(DOMAIN,'set_connection_mode',set_mode,schema=vol.Schema({
         vol.Optional('frame_id'):cv.slug,vol.Required('mode'):vol.In(['local','hybrid','wifi'])}))
     service_schema=vol.Schema({vol.Optional('frame_id'):cv.slug})
+    async def set_bluetooth_transfer_options(call):
+        try:await target(call).set_bluetooth_transfer_options({key:value for key,value in call.data.items() if key!='frame_id'})
+        except FrameError as error:raise HomeAssistantError(str(error)) from None
+    hass.services.async_register(DOMAIN,'set_bluetooth_transfer_options',set_bluetooth_transfer_options,schema=vol.Schema({
+        vol.Required('frame_id'):cv.slug,
+        vol.Optional('packet_delay_ms'):vol.All(vol.Coerce(int),vol.Range(min=0,max=100)),
+        vol.Optional('block_delay_ms'):vol.All(vol.Coerce(int),vol.Range(min=0,max=500)),
+        vol.Optional('max_packet_size'):vol.All(vol.Coerce(int),vol.Range(min=20,max=244)),
+        vol.Optional('timeout_seconds'):vol.All(vol.Coerce(int),vol.Range(min=30,max=900)),
+        vol.Optional('attempts'):vol.All(vol.Coerce(int),vol.Range(min=1,max=3))}))
     hass.services.async_register(DOMAIN,'repair_connection',repair,schema=service_schema)
     hass.services.async_register(DOMAIN,'backup_current_picture',backup_picture,schema=service_schema)
     hass.services.async_register(DOMAIN,'show_baby',show_baby,schema=service_schema)
@@ -1077,7 +1126,7 @@ async def async_setup(hass,config):
         from homeassistant.components.http import StaticPathConfig
         from homeassistant.components.frontend import add_extra_js_url
         await hass.http.async_register_static_paths([StaticPathConfig('/switchbot_frame_control/frame-upload-card.js',str(Path(__file__).parent/'frontend/frame-upload-card.js'),True)])
-        add_extra_js_url(hass,'/switchbot_frame_control/frame-upload-card.js?v=0.7.3-beta.3')
+        add_extra_js_url(hass,'/switchbot_frame_control/frame-upload-card.js?v=0.7.3-beta.6')
     return True
 
 

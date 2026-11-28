@@ -3,6 +3,7 @@ Adapted protocol from sblibs/pySwitchbot (MIT) and SwitchBot's device module.
 No HTTP or cloud fallback. Responses use firmware's truncated GCM tag.
 """
 import asyncio
+import time
 from cryptography.hazmat.primitives.ciphers import Cipher,algorithms,modes
 from bleak import BleakClient
 RX='cba20003-224d-11e6-9fb8-0002a5d5c51b';TX='cba20002-224d-11e6-9fb8-0002a5d5c51b'
@@ -37,7 +38,7 @@ class LocalFrame:
   size=getattr(self,'_transfer_write_size',None) or min(244,self.client.services.get_characteristic(TX).max_write_without_response_size)
   for offset in range(0,len(data),size):
    await self.client.write_gatt_char(TX,data[offset:offset+size],response=False)
-   if len(data)>size:await asyncio.sleep(0.001)
+   if len(data)>size:await asyncio.sleep(getattr(self,'transfer_options',{}).get('packet_delay_ms',1)/1000)
   return await asyncio.wait_for(self.q.get(),getattr(self,'_transfer_ack_timeout',20))
  async def transfer_size(self):
   characteristic=self.client.services.get_characteristic(TX)
@@ -55,7 +56,7 @@ class LocalFrame:
      limit=max(limit,mtu-3)
     except Exception as error:
      raise RuntimeError(f'Bluetooth image transfer negotiation failed: {type(error).__name__}: {str(error)[:120]}') from None
-  self._transfer_write_size=min(244,limit)
+  self._transfer_write_size=min(244,limit,getattr(self,'transfer_options',{}).get('max_packet_size',244))
   return self._transfer_write_size
  async def upload_native(self,index,data,progress=None):
   if not 1<=index<=20480 or len(data)!=960000:raise ValueError('Invalid 13.3-inch panel data')
@@ -65,16 +66,31 @@ class LocalFrame:
    if characteristic.max_write_without_response_size>20:break
    await asyncio.sleep(0.5)
   chunk_size=await self.transfer_size()
-  offset=0;phase='start'
-  async def send(phase,metadata):
-   self._transfer_ack_timeout=40 if phase==2 else 20
-   reply=await self.raw(transfer_packet(phase,metadata))
+  offset=0;phase='start';started=time.monotonic()
+  options=getattr(self,'transfer_options',{})
+  trace=self.transfer_trace={'status':'transferring','phase':phase,'offset':0,
+   'acknowledged_bytes':0,'total_bytes':len(data),'packet_size':chunk_size,
+   'packet_delay_ms':options.get('packet_delay_ms',1),'block_delay_ms':options.get('block_delay_ms',0),
+   'elapsed_seconds':0,'bytes_per_second':0,'block_retries':0,'recent_replies':[],
+   'connection':dict(getattr(self,'connection_details',{}))}
+  def update():
+   elapsed=max(0.001,time.monotonic()-started)
+   trace.update(phase=phase,offset=offset,elapsed_seconds=round(elapsed,2),
+    bytes_per_second=round(trace['acknowledged_bytes']/elapsed))
+  async def send(number,metadata):
+   self._transfer_ack_timeout=40 if number==2 else 20
+   reply=await self.raw(transfer_packet(number,metadata))
+   update()
+   event={'phase':number,'offset':offset,'reply_prefix':reply[:12].hex(),
+    'reply_bytes':len(reply),'elapsed_seconds':trace['elapsed_seconds']}
+   trace['recent_replies']=(trace['recent_replies']+[event])[-8:]
+   trace['last_reply']=event
    if not reply or reply[0]!=1:raise RuntimeError('Frame rejected Bluetooth image block: '+reply[:12].hex())
   try:
    await send(0,index.to_bytes(4,'big')+len(data).to_bytes(4,'big'))
+   if progress:progress(0,len(data),chunk_size)
    phase='data'
    for offset in range(0,len(data),8192):
-    if offset%(8192*8)==0 and progress:progress(offset,len(data),chunk_size)
     block=data[offset:offset+8192]
     metadata=offset.to_bytes(4,'big')+len(block).to_bytes(4,'big')+block
     for attempt in range(3):
@@ -82,12 +98,21 @@ class LocalFrame:
       await send(1,metadata);break
      except (asyncio.TimeoutError,RuntimeError):
       if attempt==2:raise
+      trace['block_retries']+=1
       await asyncio.sleep(0.1)
+    trace['acknowledged_bytes']=offset+len(block);update()
+    if progress:progress(trace['acknowledged_bytes'],len(data),chunk_size)
+    if options.get('block_delay_ms',0) and trace['acknowledged_bytes']<len(data):
+     await asyncio.sleep(options['block_delay_ms']/1000)
    offset=len(data);phase='finish'
    await send(2,b'\0'*4+len(data).to_bytes(4,'big')+crc16(data).to_bytes(2,'big'))
-   self._transfer_ack_timeout=20
+   trace['status']='transferred';update()
   except Exception as error:
+   trace.update(status='failed',error_type=type(error).__name__);update()
    raise RuntimeError(f'Bluetooth image transfer {phase} failed at {offset}/{len(data)} bytes; packet size {chunk_size}; {type(error).__name__}: {str(error)[:120]}') from None
+  finally:
+   self._transfer_ack_timeout=20
+   update()
  async def command(self,hexdata):
   async with self.lock:
    cipher=Cipher(algorithms.AES(self.key),modes.GCM(self.iv) if self.mode else modes.CTR(self.iv))

@@ -1,3 +1,12 @@
+# 0.7.3-beta.6 — Bluetooth diagnostic branch, 28 November 2026
+
+- Branch from beta.3; preserve its Wi-Fi upload and single delayed selection. Do not include the beta.4/5 confirmation experiments.
+- Add saved per-frame Bluetooth pacing, packet-size cap, attempt limit and timeout controls, adjustable without HA restart between tests.
+- Preserve original 8192-byte transfer blocks, CRCs, start/finish packets, and non-success reply handling. Original defaults remain 1 ms packet gap, no inter-block gap, 244-byte cap, 180-second attempt timeout and three attempts.
+- Report progress after each acknowledged block. Retain elapsed time, transfer speed, actual offsets, bounded short replies and error details on every failed attempt.
+- Record actual connected scanner source/name when HA exposes it; otherwise label the discovery source separately rather than assuming it was used.
+- No Bluetooth hardware fix is claimed. Test a single slower attempt before changing any protocol interpretation.
+
 # 0.7.3-beta.3 — experimental fork, 28 November 2026
 
 - Add 7.1-inch Frame 2 profile; physical portrait display verified on firmware v2.2 using Wi-Fi/cloud and a 180-degree mounting correction.
