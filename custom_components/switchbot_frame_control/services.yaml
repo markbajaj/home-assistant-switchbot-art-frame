@@ -66,6 +66,15 @@ set_connection_mode:
             - hybrid
             - wifi
 
+retry_last_cloud_selection:
+  name: Retry last cloud picture selection
+  description: "Diagnostic for Frame 2 in Wi-Fi-only mode: request display of the last cloud upload once, without uploading or downloading it again. Physical delivery remains unverified."
+  fields:
+    frame_id:
+      required: true
+      selector:
+        text:
+
 select_image:
   name: Select stored picture
   description: Select an existing picture using this frame's saved connection mode.

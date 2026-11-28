@@ -50,7 +50,13 @@ confirmed automatic delivery without app Sync; a physical-screen photograph
 showed upright artwork with intact image halves. This validates the shared
 encoder for that Wi-Fi test, not exact colour accuracy or all mounting modes.
 The card remained pending because this Frame 2 cloud path does not verify
-device storage or selection.
+device storage or selection. A subsequent photo registered in the cloud but
+did not display until Sync was pressed in the official app; it then displayed
+correctly with the same mounting correction. Automatic Wi-Fi delivery is
+therefore intermittent. See FRAME2-DELIVERY-TEST.md for the manual delayed
+selection diagnostic. Large source files also failed through a reverse proxy
+while working via the direct HA address; proxy size/timeouts are a separate
+issue from device download and selection.
 
 An earlier Bluetooth attempt through a household with mixed ESPHome/Shelly
 proxies reported 20 percent before the browser reported failure; the backend

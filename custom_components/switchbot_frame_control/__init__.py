@@ -173,6 +173,7 @@ class Manager:
              'baby_retained_for_local_control':bool(self.local_key),
              'download_wait':self.data.get('last_download_wait',[]),
              'last_transfer':self.data.get('last_transfer',{}),
+             'last_cloud_delivery':dict(self.data.get('last_cloud_delivery',{})),
              'archive_available':bool(self.data.get('last_archived_art')),
              'layout':dict(self.data.get('layout',{'orientation':'landscape','flipped':False})),
              'layout_revision':self.data.get('layout_revision',0),
@@ -370,7 +371,11 @@ class Manager:
         reserved=set(self.data.get('local_art_uploads',{}).values())|set(self.data.get('baby_indices',[]))
         if self.config.get('model','frame2')=='frame2' and index in reserved:
             raise FrameError('Cloud image ID overlaps a reserved local picture; download stopped to protect existing artwork')
+        self.data['last_cloud_delivery']={'index':index,'stage':'download_requesting','started_at':time.time()}
+        await self.save()
         await self.client.download(index,self.config.get('model','frame2'))
+        self.data['last_cloud_delivery'].update(stage='download_accepted',download_accepted_at=time.time())
+        await self.save()
         self.last_transport='SwitchBot cloud / Wi-Fi';self.last_storage_verified=False
         # Wi-Fi-only mode must not use Bluetooth even for verification.
         if self.connection_mode()!='wifi':
@@ -386,7 +391,10 @@ class Manager:
                         await asyncio.sleep(3)
                     if not self.last_storage_verified:raise FrameError('Cloud accepted the image but Bluetooth did not confirm its download; retry reuses the same cloud entry')
         if not self.last_storage_verified:
+            self.data['last_cloud_delivery'].update(stage='selection_requesting',selection_requested_at=time.time())
+            await self.save()
             reported=await self.client.select_downloaded(index,self.config.get('model','frame2'))
+            self.data['last_cloud_delivery'].update(stage='selection_accepted_unverified',selection_accepted_at=time.time())
             self.data['last_cloud_storage_reported']=reported;await self.save()
             self.last_action='SwitchBot accepted the download request. Frame storage and screen are not verified.'
             self.publish('cloud_request_accepted')
@@ -395,6 +403,36 @@ class Manager:
         return {'sent':self.last_storage_verified,'accepted':True,'local_storage_verified':self.last_storage_verified,
                 'display_verified':False,'cloud_storage_reported':self.data.get('last_cloud_storage_reported',False),
                 'transport':self.last_transport,'cloud_upload':True}
+
+    async def retry_last_cloud_selection(self):
+        """Manual timing diagnostic: select the same uploaded picture, once."""
+        async with self.lock:
+            if self.config.get('model','frame2')!='frame2' or self.connection_mode()!='wifi':
+                raise FrameError('This diagnostic requires Frame 2 in Wi-Fi-only mode')
+            delivery=self.data.get('last_cloud_delivery',{})
+            index=delivery.get('index')
+            if type(index) is not int or delivery.get('stage') not in ('selection_accepted_unverified','selection_retry_accepted_unverified'):
+                raise FrameError('No completed cloud submission is available; send a picture with this test build first')
+            index=self.check_index(index)
+            if not any(item.get('imageIndex')==index for item in await self.client.catalogue()):
+                raise FrameError('The last uploaded picture is no longer in the cloud album')
+            delivery.update(stage='selection_retry_requesting',retry_requested_at=time.time())
+            await self.save()
+            self.last_action='Repeating cloud selection for the last uploaded picture; no new upload'
+            self.publish('selecting_cloud_picture')
+            try:
+                await self.client.show(index,'frame2')
+            except Exception as error:
+                delivery.update(stage='selection_retry_failed',retry_error=type(error).__name__)
+                await self.save()
+                self.last_action='Cloud selection retry failed; inspect last_cloud_delivery'
+                self.publish('error','Cloud selection retry failed; no new image was uploaded')
+                raise FrameError('Cloud selection retry failed; no new image was uploaded') from None
+            delivery.update(stage='selection_retry_accepted_unverified',retry_accepted_at=time.time(),selection_retries=delivery.get('selection_retries',0)+1)
+            await self.save()
+            self.last_transport='SwitchBot cloud / Wi-Fi';self.last_storage_verified=False
+            self.last_action='Cloud selection retry accepted. Check the physical screen; no new picture was uploaded.'
+            self.publish('cloud_request_accepted')
 
     async def select_image(self,index):
         index=self.check_index(index)
@@ -964,6 +1002,10 @@ async def async_setup(hass,config):
         try:await target(call).select_image(call.data['index'])
         except FrameError as error:raise HomeAssistantError(str(error)) from None
     async def reconcile_registration(call):await target(call).reconcile_registration(call.data.get('confirm_rejected',False))
+    async def retry_last_cloud_selection(call):
+        try:await target(call).retry_last_cloud_selection()
+        except FrameError as error:raise HomeAssistantError(str(error)) from None
+    hass.services.async_register(DOMAIN,'retry_last_cloud_selection',retry_last_cloud_selection,schema=vol.Schema({vol.Required('frame_id'):cv.slug}))
     hass.services.async_register(DOMAIN,'select_image',select_image,schema=vol.Schema({vol.Optional('frame_id'):cv.slug,vol.Required('index'):vol.Coerce(int)}))
     hass.services.async_register(DOMAIN,'reconcile_cloud_registration',reconcile_registration,schema=vol.Schema({vol.Optional('frame_id'):cv.slug,vol.Optional('confirm_rejected',default=False):cv.boolean}))
     hass.services.async_register(DOMAIN,'set_connection_mode',set_mode,schema=vol.Schema({
