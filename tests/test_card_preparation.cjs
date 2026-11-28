@@ -5,4 +5,9 @@ vm.createContext(ctx);vm.runInContext(fs.readFileSync(require('path').join(__dir
 els.input.files=[file];Object.defineProperty(els.input,'value',{set(v){if(v==='')this.files=[]}});els.textarea.value='new image';const c=new ctx.Card();c.shadowRoot={querySelector:q=>els[q]};c.updateStatus=()=>{};c.targetFrame=()=> 'large';c.setFrameControlsBusy=()=>{};c.frames=[{id:'large',width:2560}];c.selectedFrame='large';c.refreshPreview=async()=>c.decodeSource();let sent;
 c._hass={fetchWithAuth:async(path,options)=>{sent={path,options};return {ok:true,json:async()=>({image:'bounded',bound:2560})}},callApi:async()=>({image:'generated'})};
 await c.loadFile();assert.equal(sent.options.body,file);assert.equal(sent.path,'/api/switchbot_frame_control/prepare?frame_id=large');assert.equal(c.preparedSource,true);assert.deepEqual(decoded,['data:image/jpeg;base64,bounded']);
-await c.generate();assert.equal(els.input.files.length,0);assert.equal(decoded.at(-1),'data:image/jpeg;base64,generated');console.log('12 MB original streams to HA without phone image decoding; generated picture supersedes selected upload.');})().catch(e=>{console.error(e);process.exit(1)});
+await c.generate();assert.equal(els.input.files.length,0);assert.equal(decoded.at(-1),'data:image/jpeg;base64,generated');
+els.input.files=[file];c._hass.fetchWithAuth=async()=>({status:413,ok:false,json:async()=>{throw Error('Must not parse proxy HTML')}});
+await c.loadFile();assert.match(els['.result'].textContent,/reverse proxy rejected/);assert.equal(c.sourceURL,null);
+c._hass.fetchWithAuth=async()=>({status:502,ok:false,json:async()=>{throw SyntaxError('Proxy HTML')}});
+await c.loadFile();assert.match(els['.result'].textContent,/HTTP 502/);assert.equal(c.sourceURL,null);
+console.log('Bounded source preparation, generated source replacement and proxy-error handling passed.');})().catch(e=>{console.error(e);process.exit(1)});

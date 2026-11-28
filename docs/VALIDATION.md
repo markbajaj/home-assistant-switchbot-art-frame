@@ -94,3 +94,23 @@ The development installation delivered a newly submitted photo on the original 3
 The public port preserves public setup/unload, account regions, multi-frame routing, gallery path confinement and optional bin controls. Python tests cover durable source persistence, slow registration, retries, deadline, restart, lost replies, stale identity, cleanup isolation and gallery behavior. JS tests cover preview/transport orientation, operation-bound progress, historical/current errors, per-frame actions and the SHA-256 LAN fallback. Public packaging has not itself been installed in a second household.
 
 Release checks: 385 Python tests, 13 canvas/layout tests, 11 feedback/error tests and both source-preparation/memory suites. Privacy allowlisting and approved-image metadata checks pass.
+
+
+## 0.7.3-beta.3 bundled delivery test
+
+The beta.2 manual delayed selection succeeded immediately after a one to two
+minute wait on the physical 7.1-inch Frame 2. The selected image was already
+uploaded; no app Sync or new upload was needed for this test. The precise
+minimum delay and underlying firmware behavior remain unknown.
+
+Beta.3 schedules one additional selection at 60 seconds, only for this panel
+in Wi-Fi-only mode. It preserves cloud registration and download commands,
+tracks the task for unload cancellation, and skips stale/notification/mode
+changes. It does not resume the retry after restart or claim physical delivery
+from command acceptance. The card displays accepted status instead of endless
+pending after the delayed request, and reports reverse-proxy 413/non-JSON
+preparation failures clearly. Frontend cache version is updated.
+
+Validation: 399 Python tests, 29 dashboard checks, frontend syntax and public
+file/metadata checks. Automatic delayed selection still requires hardware
+testing; Bluetooth transport remains unchanged and unresolved.

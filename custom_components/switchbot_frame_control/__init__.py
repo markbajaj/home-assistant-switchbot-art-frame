@@ -371,7 +371,7 @@ class Manager:
         reserved=set(self.data.get('local_art_uploads',{}).values())|set(self.data.get('baby_indices',[]))
         if self.config.get('model','frame2')=='frame2' and index in reserved:
             raise FrameError('Cloud image ID overlaps a reserved local picture; download stopped to protect existing artwork')
-        self.data['last_cloud_delivery']={'index':index,'stage':'download_requesting','started_at':time.time()}
+        self.data['last_cloud_delivery']={'index':index,'stage':'download_requesting','started_at':time.time(),'fingerprint':hashlib.sha256(content).hexdigest()}
         await self.save()
         await self.client.download(index,self.config.get('model','frame2'))
         self.data['last_cloud_delivery'].update(stage='download_accepted',download_accepted_at=time.time())
@@ -398,24 +398,63 @@ class Manager:
             self.data['last_cloud_storage_reported']=reported;await self.save()
             self.last_action='SwitchBot accepted the download request. Frame storage and screen are not verified.'
             self.publish('cloud_request_accepted')
+            if self.config.get('model','frame2')=='frame2' and self.config.get('panel_size')=='7.1' and self.connection_mode()=='wifi':
+                delivery=self.data['last_cloud_delivery']
+                delivery.update(stage='selection_retry_scheduled',retry_due_at=time.time()+60)
+                await self.save()
+                self.last_action='Cloud upload accepted. One display-selection retry is scheduled in 60 seconds.'
+                self.publish('cloud_selection_waiting')
+                self.queue_cloud_selection_retry(delivery)
         else:
             self.last_action='Wi-Fi image download confirmed and selected over Bluetooth';self.publish('art_selected')
         return {'sent':self.last_storage_verified,'accepted':True,'local_storage_verified':self.last_storage_verified,
                 'display_verified':False,'cloud_storage_reported':self.data.get('last_cloud_storage_reported',False),
-                'transport':self.last_transport,'cloud_upload':True}
+                'transport':self.last_transport,'cloud_upload':True,
+                'cloud_delivery':dict(self.data.get('last_cloud_delivery',{}))}
 
-    async def retry_last_cloud_selection(self):
+    def queue_cloud_selection_retry(self,delivery):
+        """One delayed selection, cancelled on unload and guarded against newer work."""
+        async def run():
+            try:
+                await asyncio.sleep(60)
+                await self.retry_last_cloud_selection(expected_delivery=delivery)
+            except asyncio.CancelledError:raise
+            except FrameError:
+                pass  # The action records its error; no retry loop or duplicate upload.
+            except Exception:
+                if self.data.get('last_cloud_delivery') is delivery:
+                    delivery.update(stage='selection_retry_failed',retry_error='UnexpectedError')
+                    await self.save()
+                    self.publish('error','Cloud selection retry failed; inspect last_cloud_delivery')
+        task=self.hass.async_create_task(run())
+        self.tasks.add(task);task.add_done_callback(self.tasks.discard)
+
+    async def retry_last_cloud_selection(self,expected_delivery=None):
         """Manual timing diagnostic: select the same uploaded picture, once."""
         async with self.lock:
+            if expected_delivery is not None:
+                if self.data.get('last_cloud_delivery') is not expected_delivery or expected_delivery.get('stage')!='selection_retry_scheduled':return
+                if self.connection_mode()!='wifi' or self.desired():
+                    expected_delivery['stage']='selection_retry_skipped'
+                    await self.save()
+                    self.last_action='Scheduled selection skipped because frame mode or notification changed'
+                    self.publish('cloud_request_accepted')
+                    return
             if self.config.get('model','frame2')!='frame2' or self.connection_mode()!='wifi':
                 raise FrameError('This diagnostic requires Frame 2 in Wi-Fi-only mode')
             delivery=self.data.get('last_cloud_delivery',{})
             index=delivery.get('index')
-            if type(index) is not int or delivery.get('stage') not in ('selection_accepted_unverified','selection_retry_accepted_unverified'):
+            if type(index) is not int or delivery.get('stage') not in ('selection_accepted_unverified','selection_retry_accepted_unverified','selection_retry_scheduled'):
                 raise FrameError('No completed cloud submission is available; send a picture with this test build first')
             index=self.check_index(index)
-            if not any(item.get('imageIndex')==index for item in await self.client.catalogue()):
-                raise FrameError('The last uploaded picture is no longer in the cloud album')
+            try:
+                if not any(item.get('imageIndex')==index for item in await self.client.catalogue()):
+                    raise FrameError('The last uploaded picture is no longer in the cloud album')
+            except Exception:
+                delivery.update(stage='selection_retry_failed',retry_error='CatalogueCheckFailed')
+                await self.save()
+                self.publish('error','Could not verify the picture in the cloud album; selection not repeated')
+                raise FrameError('Could not verify the picture in the cloud album; selection not repeated') from None
             delivery.update(stage='selection_retry_requesting',retry_requested_at=time.time())
             await self.save()
             self.last_action='Repeating cloud selection for the last uploaded picture; no new upload'
@@ -1038,7 +1077,7 @@ async def async_setup(hass,config):
         from homeassistant.components.http import StaticPathConfig
         from homeassistant.components.frontend import add_extra_js_url
         await hass.http.async_register_static_paths([StaticPathConfig('/switchbot_frame_control/frame-upload-card.js',str(Path(__file__).parent/'frontend/frame-upload-card.js'),True)])
-        add_extra_js_url(hass,'/switchbot_frame_control/frame-upload-card.js?v=0.7.2-beta.1')
+        add_extra_js_url(hass,'/switchbot_frame_control/frame-upload-card.js?v=0.7.3-beta.3')
     return True
 
 

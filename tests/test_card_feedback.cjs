@@ -4,6 +4,25 @@ vm.runInNewContext(source,{HTMLElement:class{},customElements:{get(){},define(n,
 function el(){const attrs={};return {textContent:'',hidden:false,dataset:{},style:{},setAttribute(k,v){attrs[k]=v},removeAttribute(k){delete attrs[k]},getAttribute(k){return attrs[k]??null}}}
 function state(stage='complete',id='new',error=null,stamp='2026-01-01T00:00:01Z'){return {state:'ready',last_updated:stamp,attributes:{error,library_transaction:id?{stage,operation_id:id,new_index:21,delivery:{phase:'waiting_storage'}}:{}}}}
 function setup(s=state()){const c=Object.create(Card.prototype),nodes=new Map();c.shadowRoot={querySelector(q){if(!nodes.has(q))nodes.set(q,el());return nodes.get(q)}};c.frames=[{id:'a',name:'A',status_entity:'sensor.a'},{id:'b',name:'B',status_entity:'sensor.b'}];c.selectedFrame='a';c._hass={states:{'sensor.a':s,'sensor.b':state('complete','b')}};return {c,q:s=>c.shadowRoot.querySelector(s)}}
+test('cloud retry pending then accepted stops spinner without false verified checkmark',()=>{
+ const {c,q}=setup(state(null,null));const op=c.beginSendFeedback(c.frames[0],'wifi');op.submitting=false;
+ op.cloudDelivery={index:91,started_at:10,stage:'selection_retry_scheduled'};
+ c.updateStatus();assert.equal(q('.send-progress-wrap').hidden,false);assert.match(q('.send-note').textContent,/60 seconds/);
+ c._hass.states['sensor.a'].attributes.last_cloud_delivery={index:91,started_at:10,stage:'selection_retry_accepted_unverified'};
+ c.updateStatus();assert.equal(q('.send-progress-wrap').hidden,true);assert.equal(q('.send-check').hidden,true);
+ assert.match(q('.send-note').textContent,/Check the frame screen/);
+});
+test('cloud status does not inherit another upload or frame completion',()=>{
+ const {c}=setup(state(null,null));const op=c.beginSendFeedback(c.frames[0],'wifi');op.submitting=false;
+ op.cloudDelivery={index:91,started_at:10,stage:'selection_retry_scheduled'};
+ c._hass.states['sensor.a'].attributes.last_cloud_delivery={index:92,started_at:20,stage:'selection_retry_accepted_unverified'};
+ assert.equal(c.sendProgressModel(c.frames[0],c._hass.states['sensor.a']).kind,'pending');
+});
+test('cloud retry error is shown without a success indicator',()=>{
+ const {c,q}=setup(state(null,null));const op=c.beginSendFeedback(c.frames[0],'wifi');op.submitting=false;
+ op.cloudDelivery={index:91,started_at:10,stage:'selection_retry_failed'};c.updateStatus();
+ assert.match(q('.send-error').textContent,/selection failed/);assert.equal(q('.send-check').hidden,true);
+});
 test('pending has animated indeterminate semantics, no fake percent',()=>{const {c,q}=setup(state('awaiting_delivery'));c.updateStatus();assert.equal(q('.send-progress-wrap').hidden,false);assert.equal(q('.send-progress').getAttribute('aria-valuenow'),null);assert.equal(q('.status').textContent,'');assert.equal(q('.send-error').textContent,'')});
 test('verified stored/selected fills progress; cleanup error separate',()=>{const {c,q}=setup();c._hass.states['sensor.a'].attributes.library_cleanup_error='Deferred cleanup';c.updateStatus();assert.equal(q('.send-progress').getAttribute('aria-valuenow'),'100');assert.equal(q('.send-check').hidden,false);assert.match(q('.cleanup-error').textContent,/Deferred/);assert.equal(q('.send-error').textContent,'')});
 test('durable terminal delivery error remains visible on open',()=>{const {c,q}=setup(state('delivery_exhausted'));c.updateStatus();assert.equal(q('.send-progress-wrap').hidden,true);assert.match(q('.send-error').textContent,/Delivery stopped/)});

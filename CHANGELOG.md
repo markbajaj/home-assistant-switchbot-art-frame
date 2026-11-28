@@ -1,3 +1,11 @@
+# 0.7.3-beta.3 — experimental fork, 28 November 2026
+
+- Add 7.1-inch Frame 2 profile; physical portrait display verified on firmware v2.2 using Wi-Fi/cloud and a 180-degree mounting correction.
+- After a manual delayed-selection test succeeded, schedule one extra selection at 60 seconds for this profile in Wi-Fi-only mode. Automatic retry hardware validation remains pending.
+- Preserve initial cloud upload/download behavior; no duplicate registration, download retry, credential refresh or Bluetooth transport change.
+- Show cloud acceptance without an endless animation or false verified display claim; explain proxy upload-size and unreadable-response errors.
+- Retain per-frame delivery diagnostics and a manual selection retry action. Skip superseded retries and cancel background tasks on unload.
+
 # 0.7.2-beta.1 — 20 November 2026
 
 - Optional original 31.5-inch Wi-Fi library sends now save the source and return pending before image preparation, registration and delivery waits. A bounded background worker resumes after restart and retries the same registration without creating another album entry.
