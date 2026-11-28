@@ -32,7 +32,7 @@ FRAME_SCHEMA=vol.Schema({
     vol.Optional('id'):cv.slug,vol.Optional('name'):cv.string,
     vol.Optional('model',default='frame2'):vol.In(['frame1','frame2']),
     vol.Optional('connection_mode'):vol.In(['local','hybrid','wifi']),
-    vol.Optional('panel_size'):vol.In(['7.3','13.3','31.5']),
+    vol.Optional('panel_size'):vol.In(['7.1','7.3','13.3','31.5']),
     vol.Optional('credentials_file'):cv.string,vol.Required('device_id'):cv.string,
     vol.Optional('local_key_file',default='frame_local_private.json'):cv.string,
     vol.Optional('baby_image_file',default='frame_baby_asleep.jpg'):cv.string,
@@ -55,7 +55,8 @@ def frame_configs(settings):
         item.setdefault('local_key_file','frame_local_private.json')
         item.setdefault('baby_image_file','frame_baby_asleep.jpg')
         size=item.get('panel_size','7.3' if item.get('model')=='frame1' else '13.3')
-        if item.get('model','frame2')=='frame2' and size!='13.3':raise FrameError('Only the 13.3-inch Frame 2 profile is validated')
+        if item.get('model','frame2')=='frame2' and size not in ('7.1','13.3'):raise FrameError('Unsupported Frame 2 size')
+        if item.get('model')=='frame1' and size not in ('7.3','13.3','31.5'):raise FrameError('Unsupported original frame size')
         item['panel_size']=size
         device=item['device_id'].replace(':','').upper()
         if item['id'] in ids or device in devices or item['status_entity'] in entities or item['local_key_file'] in key_files:
@@ -81,8 +82,8 @@ class FrameRegistry:
                  'notification_configured':bool(m.config.get('waterfall_entity')),'waterfall_entity':m.config.get('waterfall_entity'),
                  'local_ready':bool(m.local_key),'model':m.config.get('model','frame2'),
                  'panel_size':m.config.get('panel_size','7.3' if m.config.get('model')=='frame1' else '13.3'),
-                 'width':{'7.3':800,'13.3':1600,'31.5':2560}[m.config.get('panel_size','7.3' if m.config.get('model')=='frame1' else '13.3')],
-                 'height':{'7.3':480,'13.3':1200,'31.5':1440}[m.config.get('panel_size','7.3' if m.config.get('model')=='frame1' else '13.3')],
+                 'width':{'7.1':1600,'7.3':800,'13.3':1600,'31.5':2560}[m.config.get('panel_size','7.3' if m.config.get('model')=='frame1' else '13.3')],
+                 'height':{'7.1':1200,'7.3':480,'13.3':1200,'31.5':1440}[m.config.get('panel_size','7.3' if m.config.get('model')=='frame1' else '13.3')],
                  'layout':getattr(m,'data',{}).get('layout',{'orientation':'landscape','flipped':False}),
                  'layout_revision':getattr(m,'data',{}).get('layout_revision',0),
                  'wifi_available':bool(m.config.get('credentials_file'))} for m in self.managers.values()]
@@ -820,7 +821,7 @@ class PrepareView(HomeAssistantView):
                 if size>MAX_SOURCE_FILE:return web.json_response({'error':'Choose an original picture smaller than 64 MB'},status=413)
                 chunks.append(chunk)
             if not size:raise FrameError('Choose a picture first')
-            bound={'7.3':800,'13.3':1600,'31.5':2560}[manager.config.get('panel_size','7.3' if manager.config.get('model')=='frame1' else '13.3')]
+            bound={'7.1':1600,'7.3':800,'13.3':1600,'31.5':2560}[manager.config.get('panel_size','7.3' if manager.config.get('model')=='frame1' else '13.3')]
             async with self.processing:
                 content=await manager.hass.async_add_executor_job(prepare_source,b''.join(chunks),bound)
             return web.json_response({'image':base64.b64encode(content).decode(),'bound':bound})

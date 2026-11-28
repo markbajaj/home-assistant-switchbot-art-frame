@@ -36,6 +36,22 @@ class HomeAssistantSetupTests(unittest.IsolatedAsyncioTestCase):
  async def test_rejects_unsupported_frame2_size_and_missing_cloud_login(self):
   with self.assertRaises(Exception):self.module.validate_details({'panel_size':'31.5','connection_mode':'local'},'frame2')
   with self.assertRaises(Exception):self.module.validate_details({'panel_size':'13.3','connection_mode':'wifi','keep_cloud_login':False},'frame2')
+ async def test_experimental_small_frame2_setup_preserves_size_and_local_key(self):
+  flow=self.module.ConfigFlow();flow.hass=self.hass;flow.flow_id='small-frame';flow.context={'source':'user'}
+  flow.frame={'device_id':'AABBCCDDEE02','group_id':'example-group','model':'frame2','name':'Small frame'}
+  flow.account={'session':{'headers':{}},'region':'eu'}
+  form=await flow.async_step_details()
+  schema=form['data_schema'].schema
+  size_field=next(key for key in schema if key.schema=='panel_size')
+  self.assertEqual(size_field.default(),'13.3')
+  self.assertEqual(schema[size_field].container['7.1'],'7.1 (experimental)')
+  client=SimpleNamespace(communication_key=AsyncMock(return_value={'key':'00'*16,'keyId':'01'}))
+  with patch.object(self.module,'AppClient',return_value=client),patch.object(self.module,'async_get_clientsession',return_value=None):
+   result=await flow.async_step_details({'name':'Small frame','panel_size':'7.1','connection_mode':'local','keep_cloud_login':False})
+  self.assertEqual(result['type'],'create_entry')
+  self.assertEqual(result['data']['settings']['panel_size'],'7.1')
+  self.assertNotIn('login',result['data']['seed'])
+  client.communication_key.assert_awaited_once()
  async def test_entry_setup_and_unload_do_not_upload_or_select(self):
   import custom_components.switchbot_frame_control as integration
   from homeassistant.helpers.storage import Store

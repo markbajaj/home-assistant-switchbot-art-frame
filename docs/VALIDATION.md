@@ -19,7 +19,7 @@ The publication tree was built by an allowlist from source and synthetic tests. 
 ## Remaining beta limits
 
 - The new guided setup has not yet been installed in a second household.
-- Frame2 sizes other than13.3-inch are disabled.
+- At the original release, Frame2 sizes other than13.3-inch were disabled. See the experimental fork section below for subsequent scope.
 - Original-frame new-image transfer is not local Bluetooth.
 - Social-only and additional verification-code account flows are not implemented.
 - Retained account login is required for automatic cloud reconnect; purely local entries need re-adding after a key-changing reset.
@@ -28,6 +28,41 @@ The publication tree was built by an allowlist from source and synthetic tests. 
 - Optional Cloudflare generation uses the user's account and current provider quotas.
 
 The first public release is a beta, with these limits stated rather than presented as universal compatibility.
+
+## Experimental fork: 7.1-inch Frame 2, firmware v2.2
+
+Read-only account discovery recognized a real 7.1-inch Frame 2. Two photos
+successfully displayed using the official app had cloud JPEG dimensions of
+1200 by 1600. The catalogue did not expose a native display-buffer URL.
+This establishes image dimensions, not controller scanline ordering.
+
+The fork offers an explicitly experimental 7.1-inch option, preserving the
+13.3-inch default. Landscape preparation is 1600 by 1200; cloud, gallery and
+dashboard paths use this same size. The existing 13.3-inch native encoder and
+960000-byte Bluetooth validation are reused without modification. No separate
+7.1-inch encoding algorithm has been recovered. Original-frame profiles and
+the rejection of 31.5-inch Frame 2 are retained.
+
+On 28 November 2026, a 7.1-inch Frame 2 on firmware v2.2 physically
+displayed an integration-uploaded photo via SwitchBot cloud/Wi-Fi. After
+selecting portrait and the 180-degree mounting correction, the installer
+confirmed automatic delivery without app Sync; a physical-screen photograph
+showed upright artwork with intact image halves. This validates the shared
+encoder for that Wi-Fi test, not exact colour accuracy or all mounting modes.
+The card remained pending because this Frame 2 cloud path does not verify
+device storage or selection.
+
+An earlier Bluetooth attempt through a household with mixed ESPHome/Shelly
+proxies reported 20 percent before the browser reported failure; the backend
+state did not establish a final outcome or identify the proxy used. Bluetooth
+delivery and its failure cause remain unverified. Do not infer a panel-format
+failure or general proxy incompatibility from this attempt.
+
+Fork validation: 390 Python tests passed with Home Assistant 2026.11.0 and
+Python 3.14.7, plus 26 dashboard checks, JavaScript syntax validation, and
+public-file/metadata checks. The five added regressions cover setup defaults,
+the experimental label, stored panel size, generation restrictions, advertised
+dimensions, gallery orientation and byte-for-byte encoder reuse.
 
 
 ## 0.7.0-beta.1 gallery and bin reminder
