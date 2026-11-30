@@ -11,10 +11,11 @@ size to 450,000 bytes before Base64 encoding. It reduces quality and then image
 dimensions when needed. This conservative budget follows an observed HTTP 413
 on a larger diagnostic request. It is not a documented vendor maximum.
 
-The dashboard's portrait/landscape crop is retained. The official route sends
-that photo upright, matching the successful standalone tests. App-protocol
-mounting calibration and portrait counter-rotation are bypassed for this route.
-Verify orientation during the first dashboard test.
+The dashboard's portrait/landscape crop and saved 180-degree mounting correction
+are applied to official uploads. The app-protocol portrait counter-rotation is
+bypassed so the official API receives the intended photo orientation. Verify
+orientation during the first dashboard test. If the frame displays the photo
+upside down, toggle the mounting correction before sending again.
 
 One official upload request is followed by read-only status polling every ten
 seconds for up to five minutes. Requesting state is saved before transmission.

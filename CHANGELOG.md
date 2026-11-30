@@ -1,3 +1,7 @@
+## 0.7.3-beta.9
+
+Apply saved 180-degree mounting correction to official Wi-Fi uploads while retaining portrait/landscape cropping and the official JPEG orientation.
+
 ## 0.7.3-beta.8
 
 Optional official Frame 2 Wi-Fi dashboard uploads, private OpenAPI options, bounded JPEG preparation and restart-safe status monitoring without automatic resends. Cloud-reported image changes are explicitly distinguished from physical verification. See docs/OFFICIAL-WIFI.md.

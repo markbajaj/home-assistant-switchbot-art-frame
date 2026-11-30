@@ -1142,7 +1142,7 @@ async def async_setup(hass,config):
         from homeassistant.components.http import StaticPathConfig
         from homeassistant.components.frontend import add_extra_js_url
         await hass.http.async_register_static_paths([StaticPathConfig('/switchbot_frame_control/frame-upload-card.js',str(Path(__file__).parent/'frontend/frame-upload-card.js'),True)])
-        add_extra_js_url(hass,'/switchbot_frame_control/frame-upload-card.js?v=0.7.3-beta.8')
+        add_extra_js_url(hass,'/switchbot_frame_control/frame-upload-card.js?v=0.7.3-beta.9')
     return True
 
 

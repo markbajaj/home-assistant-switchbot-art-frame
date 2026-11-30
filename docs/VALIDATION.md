@@ -133,3 +133,21 @@ Software validation: 406 Python tests, including packet-byte reconstruction,
 acknowledged-only progress, rejection details, bounded traces, settings
 isolation/validation, attempt budgets and real HA service registration and
 routing. The 29 dashboard checks and frontend syntax checks also pass.
+
+## Beta 9 official Wi-Fi hardware checkpoint, 2026-11-30
+
+The user tested the integrated official OpenAPI route from the HA dashboard on
+Frame 2, 7.1-inch, firmware v2.2. A large photo selected from an iPhone album
+successfully displayed with correct orientation and visibly stronger colour
+than the earlier app-protocol route. The dashboard progressed from waiting to
+its green cloud-reported-image-change completion state. This was observed by
+the user on the physical frame. The cloud signal remains an image-path change,
+not independent visual verification or exact-target authentication.
+
+Before integration, three accepted standalone official uploads started physical
+refresh after 25, 20 and 23 seconds without selection retries. In the final
+standalone test, the user observed refresh completion at the same timestamp as
+the API image-path update, 63 seconds after the request. A separate large raw
+Base64 request was rejected with HTTP 413, motivating bounded JPEG preparation.
+Restart recovery and ambiguous network outcomes have software coverage but have
+not yet been exercised on this hardware. Bluetooth transfer remains unresolved.

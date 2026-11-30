@@ -531,7 +531,7 @@ class FrameUploadCard extends HTMLElement {
     if(width/height>ratio)width=height*ratio;else height=width/ratio;
     ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);
     // Mounting calibration belongs only to transport, never to the photo preview.
-    if(this.flipped&&!previewOnly&&!frame?.official_wifi){ctx.translate(canvas.width,canvas.height);ctx.rotate(Math.PI);}
+    if(this.flipped&&!previewOnly){ctx.translate(canvas.width,canvas.height);ctx.rotate(Math.PI);}
     ctx.drawImage(image,(sourceWidth-width)/2,(sourceHeight-height)/2,width,height,0,0,canvas.width,canvas.height);
     // The server encoder accepts landscape and rotates it into native panel order.
     // Counter-rotate portrait here, leaving its final native pixels upright.
