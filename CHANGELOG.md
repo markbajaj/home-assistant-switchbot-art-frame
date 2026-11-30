@@ -1,3 +1,28 @@
+## 0.7.3-beta.9
+
+Apply saved 180-degree mounting correction to official Wi-Fi uploads while retaining portrait/landscape cropping and the official JPEG orientation.
+
+## 0.7.3-beta.8
+
+Optional official Frame 2 Wi-Fi dashboard uploads, private OpenAPI options, bounded JPEG preparation and restart-safe status monitoring without automatic resends. Cloud-reported image changes are explicitly distinguished from physical verification. See docs/OFFICIAL-WIFI.md.
+
+# 0.7.3-beta.6 — Bluetooth diagnostic branch, 28 November 2026
+
+- Branch from beta.3; preserve its Wi-Fi upload and single delayed selection. Do not include the beta.4/5 confirmation experiments.
+- Add saved per-frame Bluetooth pacing, packet-size cap, attempt limit and timeout controls, adjustable without HA restart between tests.
+- Preserve original 8192-byte transfer blocks, CRCs, start/finish packets, and non-success reply handling. Original defaults remain 1 ms packet gap, no inter-block gap, 244-byte cap, 180-second attempt timeout and three attempts.
+- Report progress after each acknowledged block. Retain elapsed time, transfer speed, actual offsets, bounded short replies and error details on every failed attempt.
+- Record actual connected scanner source/name when HA exposes it; otherwise label the discovery source separately rather than assuming it was used.
+- No Bluetooth hardware fix is claimed. Test a single slower attempt before changing any protocol interpretation.
+
+# 0.7.3-beta.3 — experimental fork, 28 November 2026
+
+- Add 7.1-inch Frame 2 profile; physical portrait display verified on firmware v2.2 using Wi-Fi/cloud and a 180-degree mounting correction.
+- After a manual delayed-selection test succeeded, schedule one extra selection at 60 seconds for this profile in Wi-Fi-only mode. Automatic retry hardware validation remains pending.
+- Preserve initial cloud upload/download behavior; no duplicate registration, download retry, credential refresh or Bluetooth transport change.
+- Show cloud acceptance without an endless animation or false verified display claim; explain proxy upload-size and unreadable-response errors.
+- Retain per-frame delivery diagnostics and a manual selection retry action. Skip superseded retries and cancel background tasks on unload.
+
 # 0.7.2-beta.1 — 20 November 2026
 
 - Optional original 31.5-inch Wi-Fi library sends now save the source and return pending before image preparation, registration and delivery waits. A bounded background worker resumes after restart and retries the same registration without creating another album entry.

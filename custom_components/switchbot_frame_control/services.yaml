@@ -66,6 +66,52 @@ set_connection_mode:
             - hybrid
             - wifi
 
+retry_last_cloud_selection:
+  name: Retry last cloud picture selection
+  description: "Diagnostic for Frame 2 in Wi-Fi-only mode: request display of the last cloud upload once, without uploading or downloading it again. Physical delivery remains unverified."
+  fields:
+    frame_id:
+      required: true
+      selector:
+        text:
+
+set_bluetooth_transfer_options:
+  name: Set Bluetooth transfer diagnostics
+  description: Save per-frame pacing and limits for the next Frame 2 Bluetooth upload. Does not change connection mode or Wi-Fi delivery. Wait for the current operation to finish first.
+  fields:
+    frame_id:
+      required: true
+      selector:
+        text:
+    packet_delay_ms:
+      selector:
+        number:
+          min: 0
+          max: 100
+          unit_of_measurement: ms
+    block_delay_ms:
+      selector:
+        number:
+          min: 0
+          max: 500
+          unit_of_measurement: ms
+    max_packet_size:
+      selector:
+        number:
+          min: 20
+          max: 244
+    timeout_seconds:
+      selector:
+        number:
+          min: 30
+          max: 900
+          unit_of_measurement: s
+    attempts:
+      selector:
+        number:
+          min: 1
+          max: 3
+
 select_image:
   name: Select stored picture
   description: Select an existing picture using this frame's saved connection mode.
@@ -157,3 +203,16 @@ set_library_mode:
         number:
           min: 1
           max: 255
+
+set_automatic_cloud_retry:
+  name: Set automatic cloud selection retry
+  description: Enable or disable the delayed selection retry for diagnostic uploads. Persists across restarts.
+  fields:
+    frame_id:
+      required: true
+      selector:
+        text:
+    enabled:
+      required: true
+      selector:
+        boolean:

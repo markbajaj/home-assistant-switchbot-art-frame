@@ -36,6 +36,22 @@ class HomeAssistantSetupTests(unittest.IsolatedAsyncioTestCase):
  async def test_rejects_unsupported_frame2_size_and_missing_cloud_login(self):
   with self.assertRaises(Exception):self.module.validate_details({'panel_size':'31.5','connection_mode':'local'},'frame2')
   with self.assertRaises(Exception):self.module.validate_details({'panel_size':'13.3','connection_mode':'wifi','keep_cloud_login':False},'frame2')
+ async def test_experimental_small_frame2_setup_preserves_size_and_local_key(self):
+  flow=self.module.ConfigFlow();flow.hass=self.hass;flow.flow_id='small-frame';flow.context={'source':'user'}
+  flow.frame={'device_id':'AABBCCDDEE02','group_id':'example-group','model':'frame2','name':'Small frame'}
+  flow.account={'session':{'headers':{}},'region':'eu'}
+  form=await flow.async_step_details()
+  schema=form['data_schema'].schema
+  size_field=next(key for key in schema if key.schema=='panel_size')
+  self.assertEqual(size_field.default(),'13.3')
+  self.assertEqual(schema[size_field].container['7.1'],'7.1 (experimental)')
+  client=SimpleNamespace(communication_key=AsyncMock(return_value={'key':'00'*16,'keyId':'01'}))
+  with patch.object(self.module,'AppClient',return_value=client),patch.object(self.module,'async_get_clientsession',return_value=None):
+   result=await flow.async_step_details({'name':'Small frame','panel_size':'7.1','connection_mode':'local','keep_cloud_login':False})
+  self.assertEqual(result['type'],'create_entry')
+  self.assertEqual(result['data']['settings']['panel_size'],'7.1')
+  self.assertNotIn('login',result['data']['seed'])
+  client.communication_key.assert_awaited_once()
  async def test_entry_setup_and_unload_do_not_upload_or_select(self):
   import custom_components.switchbot_frame_control as integration
   from homeassistant.helpers.storage import Store
@@ -64,6 +80,7 @@ class HomeAssistantSetupTests(unittest.IsolatedAsyncioTestCase):
   self.assertTrue(self.hass.services.has_service('frame_art_gallery','send_image'))
   self.assertTrue(self.hass.services.has_service('switchbot_frame_control','select_image'))
   self.assertTrue(self.hass.services.has_service('switchbot_frame_control','show_baby'))
+  self.assertTrue(self.hass.services.has_service('switchbot_frame_control','set_bluetooth_transfer_options'))
   http.async_register_static_paths.assert_awaited_once();add_js.assert_called_once()
 
  async def test_library_actions_register_and_require_explicit_destination(self):
@@ -87,6 +104,24 @@ class HomeAssistantSetupTests(unittest.IsolatedAsyncioTestCase):
   with patch.object(integration.Library,'set_enabled',enable):
    await self.hass.services.async_call(integration.DOMAIN,'set_library_mode',{'frame_id':'example_frame','enabled':True},blocking=True,return_response=True)
   enable.assert_awaited_once_with(True,[],None)
+
+ async def test_bluetooth_options_action_updates_only_target_without_network(self):
+  import custom_components.switchbot_frame_control as integration
+  http=SimpleNamespace(register_view=lambda view:None,async_register_static_paths=AsyncMock())
+  with patch.object(self.hass,'http',http,create=True),patch('homeassistant.components.frontend.add_extra_js_url'):
+   await integration.async_setup(self.hass,{})
+  seed={'device_id':'AABBCCDDEE01','group_id':'synthetic-group','session':{'headers':{}}}
+  with patch.object(integration,'async_get_clientsession',return_value=None):
+   m=integration.Manager(self.hass,{'id':'example_frame','connection_mode':'wifi'},seed)
+  m.store=SimpleNamespace(async_save=AsyncMock())
+  m.client=SimpleNamespace()
+  self.hass.data[integration.DOMAIN].managers['example_frame']=m
+  await self.hass.services.async_call(integration.DOMAIN,'set_bluetooth_transfer_options',
+   {'frame_id':'example_frame','packet_delay_ms':10,'attempts':1},blocking=True)
+  self.assertEqual(m.bluetooth_transfer_options()['packet_delay_ms'],10)
+  self.assertEqual(m.bluetooth_transfer_options()['attempts'],1)
+  self.assertEqual(m.connection_mode(),'wifi')
+  m.store.async_save.assert_awaited_once()
 
  async def test_entry_unload_cancels_background_library_worker(self):
   import custom_components.switchbot_frame_control as integration

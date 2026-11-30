@@ -26,13 +26,14 @@ from .protocol import AppClient, FrameError
 from .native_image import panel_bytes
 from .replacement import Replacement
 from .library import Library
+from .official_cloud import OfficialCloud
 
 DOMAIN='switchbot_frame_control'
 FRAME_SCHEMA=vol.Schema({
     vol.Optional('id'):cv.slug,vol.Optional('name'):cv.string,
     vol.Optional('model',default='frame2'):vol.In(['frame1','frame2']),
     vol.Optional('connection_mode'):vol.In(['local','hybrid','wifi']),
-    vol.Optional('panel_size'):vol.In(['7.3','13.3','31.5']),
+    vol.Optional('panel_size'):vol.In(['7.1','7.3','13.3','31.5']),
     vol.Optional('credentials_file'):cv.string,vol.Required('device_id'):cv.string,
     vol.Optional('local_key_file',default='frame_local_private.json'):cv.string,
     vol.Optional('baby_image_file',default='frame_baby_asleep.jpg'):cv.string,
@@ -55,7 +56,8 @@ def frame_configs(settings):
         item.setdefault('local_key_file','frame_local_private.json')
         item.setdefault('baby_image_file','frame_baby_asleep.jpg')
         size=item.get('panel_size','7.3' if item.get('model')=='frame1' else '13.3')
-        if item.get('model','frame2')=='frame2' and size!='13.3':raise FrameError('Only the 13.3-inch Frame 2 profile is validated')
+        if item.get('model','frame2')=='frame2' and size not in ('7.1','13.3'):raise FrameError('Unsupported Frame 2 size')
+        if item.get('model')=='frame1' and size not in ('7.3','13.3','31.5'):raise FrameError('Unsupported original frame size')
         item['panel_size']=size
         device=item['device_id'].replace(':','').upper()
         if item['id'] in ids or device in devices or item['status_entity'] in entities or item['local_key_file'] in key_files:
@@ -79,10 +81,10 @@ class FrameRegistry:
     def descriptions(self):
         return [{'id':m.frame_id,'name':m.name,'status_entity':m.entity_id,
                  'notification_configured':bool(m.config.get('waterfall_entity')),'waterfall_entity':m.config.get('waterfall_entity'),
-                 'local_ready':bool(m.local_key),'model':m.config.get('model','frame2'),
+                 'official_wifi':bool(m.config.get('_official_cloud',{}).get('enabled') and m.connection_mode()=='wifi' and m.config.get('model')=='frame2'),'local_ready':bool(m.local_key),'model':m.config.get('model','frame2'),
                  'panel_size':m.config.get('panel_size','7.3' if m.config.get('model')=='frame1' else '13.3'),
-                 'width':{'7.3':800,'13.3':1600,'31.5':2560}[m.config.get('panel_size','7.3' if m.config.get('model')=='frame1' else '13.3')],
-                 'height':{'7.3':480,'13.3':1200,'31.5':1440}[m.config.get('panel_size','7.3' if m.config.get('model')=='frame1' else '13.3')],
+                 'width':{'7.1':1600,'7.3':800,'13.3':1600,'31.5':2560}[m.config.get('panel_size','7.3' if m.config.get('model')=='frame1' else '13.3')],
+                 'height':{'7.1':1200,'7.3':480,'13.3':1200,'31.5':1440}[m.config.get('panel_size','7.3' if m.config.get('model')=='frame1' else '13.3')],
                  'layout':getattr(m,'data',{}).get('layout',{'orientation':'landscape','flipped':False}),
                  'layout_revision':getattr(m,'data',{}).get('layout_revision',0),
                  'wifi_available':bool(m.config.get('credentials_file'))} for m in self.managers.values()]
@@ -172,6 +174,10 @@ class Manager:
              'baby_retained_for_local_control':bool(self.local_key),
              'download_wait':self.data.get('last_download_wait',[]),
              'last_transfer':self.data.get('last_transfer',{}),
+             'last_official_delivery':dict(self.data.get('last_official_delivery',{})),
+             'automatic_cloud_retry_enabled':self.data.get('automatic_cloud_retry_enabled',True),
+             'bluetooth_transfer_options':self.bluetooth_transfer_options(),
+             'last_cloud_delivery':dict(self.data.get('last_cloud_delivery',{})),
              'archive_available':bool(self.data.get('last_archived_art')),
              'layout':dict(self.data.get('layout',{'orientation':'landscape','flipped':False})),
              'layout_revision':self.data.get('layout_revision',0),
@@ -189,6 +195,26 @@ class Manager:
 
     def connection_mode(self):
         return self.data.get('connection_mode',self.config.get('connection_mode','hybrid' if self.config.get('model')=='frame1' else 'local'))
+
+    def bluetooth_transfer_options(self):
+        defaults={'packet_delay_ms':1,'block_delay_ms':0,'max_packet_size':244,
+                  'timeout_seconds':180,'attempts':3}
+        return {**defaults,**self.data.get('bluetooth_transfer_options',{})}
+
+    async def set_bluetooth_transfer_options(self,options):
+        limits={'packet_delay_ms':(0,100),'block_delay_ms':(0,500),
+                'max_packet_size':(20,244),'timeout_seconds':(30,900),'attempts':(1,3)}
+        if not options or set(options)-set(limits):raise FrameError('Choose valid Bluetooth transfer options')
+        for key,value in options.items():
+            low,high=limits[key]
+            if type(value) is not int or not low<=value<=high:raise FrameError('Invalid Bluetooth transfer option: '+key)
+        if self.config.get('model','frame2')!='frame2':raise FrameError('Transfer diagnostics are only for Frame 2')
+        if self.lock.locked():raise FrameError('A frame operation is active; wait before changing transfer options')
+        async with self.lock:
+            self.data['bluetooth_transfer_options']={**self.bluetooth_transfer_options(),**options}
+            await self.save()
+            self.last_action='Bluetooth transfer options saved for the next attempt; connection mode unchanged'
+            self.publish('ready')
 
     async def set_connection_mode(self,mode):
         if mode not in ('local','hybrid','wifi'):raise FrameError('Choose local, hybrid or wifi mode')
@@ -369,7 +395,11 @@ class Manager:
         reserved=set(self.data.get('local_art_uploads',{}).values())|set(self.data.get('baby_indices',[]))
         if self.config.get('model','frame2')=='frame2' and index in reserved:
             raise FrameError('Cloud image ID overlaps a reserved local picture; download stopped to protect existing artwork')
+        self.data['last_cloud_delivery']={'index':index,'stage':'download_requesting','started_at':time.time(),'fingerprint':hashlib.sha256(content).hexdigest()}
+        await self.save()
         await self.client.download(index,self.config.get('model','frame2'))
+        self.data['last_cloud_delivery'].update(stage='download_accepted',download_accepted_at=time.time())
+        await self.save()
         self.last_transport='SwitchBot cloud / Wi-Fi';self.last_storage_verified=False
         # Wi-Fi-only mode must not use Bluetooth even for verification.
         if self.connection_mode()!='wifi':
@@ -385,15 +415,87 @@ class Manager:
                         await asyncio.sleep(3)
                     if not self.last_storage_verified:raise FrameError('Cloud accepted the image but Bluetooth did not confirm its download; retry reuses the same cloud entry')
         if not self.last_storage_verified:
+            self.data['last_cloud_delivery'].update(stage='selection_requesting',selection_requested_at=time.time())
+            await self.save()
             reported=await self.client.select_downloaded(index,self.config.get('model','frame2'))
+            self.data['last_cloud_delivery'].update(stage='selection_accepted_unverified',selection_accepted_at=time.time())
             self.data['last_cloud_storage_reported']=reported;await self.save()
             self.last_action='SwitchBot accepted the download request. Frame storage and screen are not verified.'
             self.publish('cloud_request_accepted')
+            if self.config.get('model','frame2')=='frame2' and self.config.get('panel_size')=='7.1' and self.connection_mode()=='wifi' and self.data.get('automatic_cloud_retry_enabled',True):
+                delivery=self.data['last_cloud_delivery']
+                delivery.update(stage='selection_retry_scheduled',retry_due_at=time.time()+60)
+                await self.save()
+                self.last_action='Cloud upload accepted. One display-selection retry is scheduled in 60 seconds.'
+                self.publish('cloud_selection_waiting')
+                self.queue_cloud_selection_retry(delivery)
         else:
             self.last_action='Wi-Fi image download confirmed and selected over Bluetooth';self.publish('art_selected')
         return {'sent':self.last_storage_verified,'accepted':True,'local_storage_verified':self.last_storage_verified,
                 'display_verified':False,'cloud_storage_reported':self.data.get('last_cloud_storage_reported',False),
-                'transport':self.last_transport,'cloud_upload':True}
+                'transport':self.last_transport,'cloud_upload':True,
+                'cloud_delivery':dict(self.data.get('last_cloud_delivery',{}))}
+
+    def queue_cloud_selection_retry(self,delivery):
+        """One delayed selection, cancelled on unload and guarded against newer work."""
+        async def run():
+            try:
+                await asyncio.sleep(60)
+                await self.retry_last_cloud_selection(expected_delivery=delivery)
+            except asyncio.CancelledError:raise
+            except FrameError:
+                pass  # The action records its error; no retry loop or duplicate upload.
+            except Exception:
+                if self.data.get('last_cloud_delivery') is delivery:
+                    delivery.update(stage='selection_retry_failed',retry_error='UnexpectedError')
+                    await self.save()
+                    self.publish('error','Cloud selection retry failed; inspect last_cloud_delivery')
+        task=self.hass.async_create_task(run())
+        self.tasks.add(task);task.add_done_callback(self.tasks.discard)
+
+    async def retry_last_cloud_selection(self,expected_delivery=None):
+        """Manual timing diagnostic: select the same uploaded picture, once."""
+        async with self.lock:
+            if expected_delivery is not None:
+                if self.data.get('last_cloud_delivery') is not expected_delivery or expected_delivery.get('stage')!='selection_retry_scheduled':return
+                if not self.data.get('automatic_cloud_retry_enabled',True) or self.connection_mode()!='wifi' or self.desired():
+                    expected_delivery['stage']='selection_retry_skipped'
+                    await self.save()
+                    self.last_action='Scheduled selection skipped because frame mode or notification changed'
+                    self.publish('cloud_request_accepted')
+                    return
+            if self.config.get('model','frame2')!='frame2' or self.connection_mode()!='wifi':
+                raise FrameError('This diagnostic requires Frame 2 in Wi-Fi-only mode')
+            delivery=self.data.get('last_cloud_delivery',{})
+            index=delivery.get('index')
+            if type(index) is not int or delivery.get('stage') not in ('selection_accepted_unverified','selection_retry_accepted_unverified','selection_retry_scheduled'):
+                raise FrameError('No completed cloud submission is available; send a picture with this test build first')
+            index=self.check_index(index)
+            try:
+                if not any(item.get('imageIndex')==index for item in await self.client.catalogue()):
+                    raise FrameError('The last uploaded picture is no longer in the cloud album')
+            except Exception:
+                delivery.update(stage='selection_retry_failed',retry_error='CatalogueCheckFailed')
+                await self.save()
+                self.publish('error','Could not verify the picture in the cloud album; selection not repeated')
+                raise FrameError('Could not verify the picture in the cloud album; selection not repeated') from None
+            delivery.update(stage='selection_retry_requesting',retry_requested_at=time.time())
+            await self.save()
+            self.last_action='Repeating cloud selection for the last uploaded picture; no new upload'
+            self.publish('selecting_cloud_picture')
+            try:
+                await self.client.show(index,'frame2')
+            except Exception as error:
+                delivery.update(stage='selection_retry_failed',retry_error=type(error).__name__)
+                await self.save()
+                self.last_action='Cloud selection retry failed; inspect last_cloud_delivery'
+                self.publish('error','Cloud selection retry failed; no new image was uploaded')
+                raise FrameError('Cloud selection retry failed; no new image was uploaded') from None
+            delivery.update(stage='selection_retry_accepted_unverified',retry_accepted_at=time.time(),selection_retries=delivery.get('selection_retries',0)+1)
+            await self.save()
+            self.last_transport='SwitchBot cloud / Wi-Fi';self.last_storage_verified=False
+            self.last_action='Cloud selection retry accepted. Check the physical screen; no new picture was uploaded.'
+            self.publish('cloud_request_accepted')
 
     async def select_image(self,index):
         index=self.check_index(index)
@@ -510,9 +612,16 @@ class Manager:
         @asynccontextmanager
         async def connection():
             frame=LocalFrame(device,self.local_key,connect)
+            if self.config.get('model','frame2')=='frame2':frame.transfer_options=self.bluetooth_transfer_options()
             try:
                 await frame.__aenter__()
                 await frame.info()
+                scanner=getattr(frame.client,'_connected_scanner',None) or getattr(getattr(frame.client,'_backend',None),'_connected_scanner',None)
+                details=getattr(device,'details',{})
+                frame.connection_details={'backend_type':type(getattr(frame.client,'_backend',frame.client)).__name__}
+                if isinstance(details,dict) and isinstance(details.get('source'),str):frame.connection_details['discovery_source']=details['source']
+                if scanner is not None:
+                    frame.connection_details.update(connected_source=str(getattr(scanner,'source','unknown')),connected_name=str(getattr(scanner,'name','unknown')))
             except (asyncio.TimeoutError,RuntimeError):
                 if getattr(frame,'client',None) and frame.client.is_connected:await frame.client.disconnect()
                 raise FrameError('Local frame connection failed. No cloud fallback was used; use Reconnect after reset if the frame was reset') from None
@@ -662,35 +771,46 @@ class Manager:
         if content is not None:
             self.publish('transferring')
             data=await self.hass.async_add_executor_job(panel_bytes,content)
-            done=0;packet_size=0;stage='connect'
+            options=self.bluetooth_transfer_options()
+            max_attempts=options['attempts']
+            done=0;packet_size=0;stage='connect';frame_ref=None
+            failures=[];attempt=0;attempt_started=time.monotonic()
+            self.last_transport='Bluetooth';self.last_storage_verified=False
+            def snapshot():
+                trace=getattr(frame_ref,'transfer_trace',{}) if frame_ref is not None else {}
+                trace=json.loads(json.dumps(trace)) if isinstance(trace,dict) else {}
+                self.data['last_transfer']={'index':index,'attempts':attempt+1,'failures':list(failures),
+                    'bytes':len(data),'acknowledged_bytes':done,'progress':done*100//len(data),
+                    'stage':stage,'packet_size':packet_size,'options':dict(options),
+                    'attempt_elapsed_seconds':round(time.monotonic()-attempt_started,2),'trace':trace}
             def progress(sent,total,size):
                 nonlocal done,packet_size
-                done=sent;packet_size=size
-                self.last_action=f'Sending artwork locally: {sent*100//total}%'
+                done=sent;packet_size=size;snapshot()
+                speed=self.data['last_transfer']['trace'].get('bytes_per_second',0)
+                self.last_action=f'Sending artwork locally: {sent*100//total}% ({sent}/{total} acknowledged bytes, {speed} bytes/s)'
                 self.publish('transferring')
-            failures=[]
-            for attempt in range(3):
-                done=0;stage='connect'
+            for attempt in range(max_attempts):
+                done=0;stage='connect';frame_ref=None;attempt_started=time.monotonic();snapshot()
                 try:
                     async with await self.local_connection() as frame:
-                        stage='download idle check'
+                        frame_ref=frame;stage='download idle check';snapshot()
                         await self.wait_native_idle(frame)
-                        stage='image transfer'
-                        await asyncio.wait_for(frame.upload_native(index,data,progress),180)
-                        stage='final storage check'
+                        stage='image transfer';snapshot()
+                        await asyncio.wait_for(frame.upload_native(index,data,progress),options['timeout_seconds'])
+                        stage='final storage check';snapshot()
                         if index not in await frame.indices():
                             raise FrameError('Bluetooth transfer finished but the picture was not confirmed in frame storage')
-                    self.data['last_transfer']={'index':index,'attempts':attempt+1,'failures':failures,'bytes':len(data)}
+                    stage='stored';snapshot()
                     await self.save();break
-                except FrameError:raise
+                except FrameError:
+                    snapshot();await self.save();raise
                 except Exception as error:
-                    failures.append({'stage':stage,'progress':done*100//len(data),'error':type(error).__name__})
-                    self.data['last_transfer']={'index':index,'attempts':attempt+1,'failures':failures,'bytes':len(data)}
-                    await self.save()
-                    if attempt==2:
-                        detail=str(error) if isinstance(error,RuntimeError) and str(error).startswith('Bluetooth image transfer ') else type(error).__name__
-                        raise FrameError(f'Bluetooth {stage} failed after 3 attempts: {detail}. Last progress {done*100//len(data)}%, packet size {packet_size}. The same local slot is reserved for retry') from None
-                    self.last_action=f'Reconnecting for local transfer attempt {attempt+2}/3; reusing the same picture slot'
+                    detail=str(error) if isinstance(error,RuntimeError) and str(error).startswith('Bluetooth image transfer ') else type(error).__name__
+                    failures.append({'stage':stage,'progress':done*100//len(data),'error':type(error).__name__,'detail':detail})
+                    snapshot();await self.save()
+                    if attempt==max_attempts-1:
+                        raise FrameError(f'Bluetooth {stage} failed after {max_attempts} attempts: {detail}. Last progress {done*100//len(data)}%, packet size {packet_size}. The same local slot is reserved for retry') from None
+                    self.last_action=f'Reconnecting for local transfer attempt {attempt+2}/{max_attempts}; reusing the same picture slot'
                     self.publish('retrying_local_transfer');await asyncio.sleep(2)
             return
         raise FrameError('The picture is not stored locally and no local source was provided; no cloud download was attempted')
@@ -742,6 +862,11 @@ class Manager:
                 self.data['art_override']=True;await self.save()
             self.publish('uploading')
             try:
+                if self.config.get('_official_cloud',{}).get('enabled') and self.connection_mode()=='wifi':
+                    if self.data.get('library_mode') or replace_index is not None or self.data.get('pending_replacement'):
+                        raise FrameError('Resolve library or replacement work before using official uploads')
+                    content=await self.hass.async_add_executor_job(jpeg_bytes,raw)
+                    return await OfficialCloud(self).submit(content)
                 if self.data.get('library_mode'):
                     if replace_index is not None:
                         raise FrameError('Library mode never pre-deletes an artwork; resume without replacement confirmation')
@@ -820,7 +945,7 @@ class PrepareView(HomeAssistantView):
                 if size>MAX_SOURCE_FILE:return web.json_response({'error':'Choose an original picture smaller than 64 MB'},status=413)
                 chunks.append(chunk)
             if not size:raise FrameError('Choose a picture first')
-            bound={'7.3':800,'13.3':1600,'31.5':2560}[manager.config.get('panel_size','7.3' if manager.config.get('model')=='frame1' else '13.3')]
+            bound={'7.1':1600,'7.3':800,'13.3':1600,'31.5':2560}[manager.config.get('panel_size','7.3' if manager.config.get('model')=='frame1' else '13.3')]
             async with self.processing:
                 content=await manager.hass.async_add_executor_job(prepare_source,b''.join(chunks),bound)
             return web.json_response({'image':base64.b64encode(content).decode(),'bound':bound})
@@ -963,11 +1088,33 @@ async def async_setup(hass,config):
         try:await target(call).select_image(call.data['index'])
         except FrameError as error:raise HomeAssistantError(str(error)) from None
     async def reconcile_registration(call):await target(call).reconcile_registration(call.data.get('confirm_rejected',False))
+    async def set_automatic_cloud_retry(call):
+        manager=target(call)
+        async with manager.lock:
+            manager.data['automatic_cloud_retry_enabled']=call.data['enabled']
+            await manager.save()
+        manager.publish(manager.status)
+    hass.services.async_register(DOMAIN,'set_automatic_cloud_retry',set_automatic_cloud_retry,schema=vol.Schema({
+        vol.Required('frame_id'):cv.slug,vol.Required('enabled'):cv.boolean}))
+    async def retry_last_cloud_selection(call):
+        try:await target(call).retry_last_cloud_selection()
+        except FrameError as error:raise HomeAssistantError(str(error)) from None
+    hass.services.async_register(DOMAIN,'retry_last_cloud_selection',retry_last_cloud_selection,schema=vol.Schema({vol.Required('frame_id'):cv.slug}))
     hass.services.async_register(DOMAIN,'select_image',select_image,schema=vol.Schema({vol.Optional('frame_id'):cv.slug,vol.Required('index'):vol.Coerce(int)}))
     hass.services.async_register(DOMAIN,'reconcile_cloud_registration',reconcile_registration,schema=vol.Schema({vol.Optional('frame_id'):cv.slug,vol.Optional('confirm_rejected',default=False):cv.boolean}))
     hass.services.async_register(DOMAIN,'set_connection_mode',set_mode,schema=vol.Schema({
         vol.Optional('frame_id'):cv.slug,vol.Required('mode'):vol.In(['local','hybrid','wifi'])}))
     service_schema=vol.Schema({vol.Optional('frame_id'):cv.slug})
+    async def set_bluetooth_transfer_options(call):
+        try:await target(call).set_bluetooth_transfer_options({key:value for key,value in call.data.items() if key!='frame_id'})
+        except FrameError as error:raise HomeAssistantError(str(error)) from None
+    hass.services.async_register(DOMAIN,'set_bluetooth_transfer_options',set_bluetooth_transfer_options,schema=vol.Schema({
+        vol.Required('frame_id'):cv.slug,
+        vol.Optional('packet_delay_ms'):vol.All(vol.Coerce(int),vol.Range(min=0,max=100)),
+        vol.Optional('block_delay_ms'):vol.All(vol.Coerce(int),vol.Range(min=0,max=500)),
+        vol.Optional('max_packet_size'):vol.All(vol.Coerce(int),vol.Range(min=20,max=244)),
+        vol.Optional('timeout_seconds'):vol.All(vol.Coerce(int),vol.Range(min=30,max=900)),
+        vol.Optional('attempts'):vol.All(vol.Coerce(int),vol.Range(min=1,max=3))}))
     hass.services.async_register(DOMAIN,'repair_connection',repair,schema=service_schema)
     hass.services.async_register(DOMAIN,'backup_current_picture',backup_picture,schema=service_schema)
     hass.services.async_register(DOMAIN,'show_baby',show_baby,schema=service_schema)
@@ -988,14 +1135,14 @@ async def async_setup(hass,config):
             if manager.desired():manager.schedule()
             else:
                 manager.last_action='Ready. Existing frame picture left unchanged.';manager.publish('ready')
-            Library(manager).queue_cleanup();Library(manager).queue_delivery()
+            Library(manager).queue_cleanup();Library(manager).queue_delivery();OfficialCloud(manager).queue()
     hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED,started)
     for manager in managers.values():manager.publish()
     if hasattr(hass.http,'async_register_static_paths'):
         from homeassistant.components.http import StaticPathConfig
         from homeassistant.components.frontend import add_extra_js_url
         await hass.http.async_register_static_paths([StaticPathConfig('/switchbot_frame_control/frame-upload-card.js',str(Path(__file__).parent/'frontend/frame-upload-card.js'),True)])
-        add_extra_js_url(hass,'/switchbot_frame_control/frame-upload-card.js?v=0.7.2-beta.1')
+        add_extra_js_url(hass,'/switchbot_frame_control/frame-upload-card.js?v=0.7.3-beta.9')
     return True
 
 
@@ -1008,6 +1155,8 @@ async def async_setup_entry(hass,entry):
             if entry.options[field]:settings[field]=entry.options[field]
             else:settings.pop(field,None)
     settings.update(_entry_id=entry.entry_id,_entry_seed=entry.data['seed'],_entry_local=entry.data.get('local'))
+    settings['_official_cloud']={'enabled':entry.options.get('official_wifi',False),
+        'token':entry.options.get('switchbot_api_token',''),'secret':entry.options.get('switchbot_api_secret','')}
     settings['_generation']={k:entry.options.get(k,'') for k in ('cloudflare_account_id','cloudflare_api_token')}
     settings=frame_configs({'frames':[settings]})[0]
     if settings['id'] in registry.managers or any(m.client.device==settings['device_id'] for m in registry.managers.values()):
@@ -1034,7 +1183,7 @@ async def async_setup_entry(hass,entry):
     # entry added while HA is already running reconciles only an active switch.
     if hass.is_running:
         if manager.desired():manager.schedule()
-        Library(manager).queue_cleanup();Library(manager).queue_delivery()
+        Library(manager).queue_cleanup();Library(manager).queue_delivery();OfficialCloud(manager).queue()
     return True
 
 async def async_unload_entry(hass,entry):
