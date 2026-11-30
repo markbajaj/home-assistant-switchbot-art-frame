@@ -341,6 +341,14 @@ class FrameUploadCard extends HTMLElement {
     if(op?.error)return {kind:'error',error:op.error};
     if(op?.verified)return {kind:'complete',label:'Current picture verified stored and selected; physical display not inspected'};
     if(op?.cloudDelivery){
+      const official=state?.attributes?.last_official_delivery;
+      if(op.cloudDelivery.operation_id){
+        const d=official?.operation_id===op.cloudDelivery.operation_id?official:op.cloudDelivery;
+        if(d.stage==='cloud_image_changed')return {kind:'complete',label:'SwitchBot cloud reports a changed image after upload. Physical screen not visually verified.'};
+        if(d.stage==='unconfirmed')return {kind:'accepted',label:'Delivery unconfirmed after five minutes. Check the frame before sending again.'};
+        if(d.stage==='rejected')return {kind:'error',error:'SwitchBot rejected the official upload.'};
+        return {kind:'pending',label:'Official upload submitted. Waiting for SwitchBot to report an image change (up to five minutes).'};
+      }
       const current=state?.attributes?.last_cloud_delivery;
       const d=current?.started_at===op.cloudDelivery.started_at&&current?.index===op.cloudDelivery.index?current:op.cloudDelivery;
       if(d.stage==='selection_retry_failed')return {kind:'error',error:'Automatic display selection failed. The photo remains uploaded; inspect controller status before retrying.'};
@@ -467,7 +475,7 @@ class FrameUploadCard extends HTMLElement {
       operation.phase='submitting';this.updateStatus();
       const response=await this._hass.callApi('POST','switchbot_frame_control/upload',{image:data,layout,override_baby:override,frame_id:destination.id,...(replaceIndex!==null?{replace_index:replaceIndex}:{})});
       operation.serverBound=!!response.delivery?.operation_id;operation.verified=response.local_storage_verified===true;
-      if(response.accepted&&response.cloud_upload&&!response.delivery)operation.cloudDelivery=response.cloud_delivery||{stage:'selection_accepted_unverified'};
+      if((response.accepted||response.pending)&&response.cloud_upload&&!response.delivery)operation.cloudDelivery=response.cloud_delivery||{stage:'selection_accepted_unverified'};
       if(operation.serverBound&&response.delivery.operation_id!==operation.fingerprint){operation.verified=false;throw new Error('Controller operation identity did not match this picture. Inspect delivery before retrying.');}
       if(response.delivery&&['delivery_error','delivery_exhausted'].includes(response.delivery.stage))operation.error=response.delivery.error||'Delivery stopped; inspect the existing operation.';
       else if(!operation.verified&&!response.pending&&!response.accepted)operation.error='Delivery was not confirmed. Inspect the controller before sending again.';
@@ -523,12 +531,12 @@ class FrameUploadCard extends HTMLElement {
     if(width/height>ratio)width=height*ratio;else height=width/ratio;
     ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);
     // Mounting calibration belongs only to transport, never to the photo preview.
-    if(this.flipped&&!previewOnly){ctx.translate(canvas.width,canvas.height);ctx.rotate(Math.PI);}
+    if(this.flipped&&!previewOnly&&!frame?.official_wifi){ctx.translate(canvas.width,canvas.height);ctx.rotate(Math.PI);}
     ctx.drawImage(image,(sourceWidth-width)/2,(sourceHeight-height)/2,width,height,0,0,canvas.width,canvas.height);
     // The server encoder accepts landscape and rotates it into native panel order.
     // Counter-rotate portrait here, leaving its final native pixels upright.
     let transport=canvas;
-    if(portrait&&!previewOnly){
+    if(portrait&&!previewOnly&&!frame?.official_wifi){
       transport=document.createElement('canvas');transport.width=wide;transport.height=tall;
       const out=transport.getContext('2d');out.translate(0,tall);out.rotate(-Math.PI/2);out.drawImage(canvas,0,0);
     }

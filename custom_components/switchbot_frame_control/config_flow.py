@@ -87,10 +87,18 @@ class ConfigFlow(config_entries.ConfigFlow,domain=DOMAIN):
 class OptionsFlow(config_entries.OptionsFlow):
     async def async_step_init(self,user_input=None):
         current={**self.config_entry.data['settings'],**self.config_entry.options}
+        errors={}
         if user_input is not None:
-            return self.async_create_entry(title='',data=user_input)
+            if user_input.get('official_wifi') and (current.get('model')!='frame2' or
+                    not user_input.get('switchbot_api_token','').strip() or not user_input.get('switchbot_api_secret','').strip()):
+                errors['base']='official_credentials'
+            else:
+                return self.async_create_entry(title='',data={**self.config_entry.options,**user_input})
         return self.async_show_form(step_id='init',data_schema=vol.Schema({
             vol.Optional('waterfall_entity',default=current.get('waterfall_entity','')):str,
             vol.Optional('baby_image_file',default=current.get('baby_image_file','')):str,
             vol.Optional('cloudflare_account_id',default=current.get('cloudflare_account_id','')):str,
-            vol.Optional('cloudflare_api_token',default=current.get('cloudflare_api_token','')):PASSWORD}))
+            vol.Optional('cloudflare_api_token',default=current.get('cloudflare_api_token','')):PASSWORD,
+            vol.Optional('official_wifi',default=current.get('official_wifi',False)):bool,
+            vol.Optional('switchbot_api_token',default=current.get('switchbot_api_token','')):PASSWORD,
+            vol.Optional('switchbot_api_secret',default=current.get('switchbot_api_secret','')):PASSWORD}),errors=errors)

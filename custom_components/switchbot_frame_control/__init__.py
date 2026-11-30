@@ -26,6 +26,7 @@ from .protocol import AppClient, FrameError
 from .native_image import panel_bytes
 from .replacement import Replacement
 from .library import Library
+from .official_cloud import OfficialCloud
 
 DOMAIN='switchbot_frame_control'
 FRAME_SCHEMA=vol.Schema({
@@ -80,7 +81,7 @@ class FrameRegistry:
     def descriptions(self):
         return [{'id':m.frame_id,'name':m.name,'status_entity':m.entity_id,
                  'notification_configured':bool(m.config.get('waterfall_entity')),'waterfall_entity':m.config.get('waterfall_entity'),
-                 'local_ready':bool(m.local_key),'model':m.config.get('model','frame2'),
+                 'official_wifi':bool(m.config.get('_official_cloud',{}).get('enabled') and m.connection_mode()=='wifi' and m.config.get('model')=='frame2'),'local_ready':bool(m.local_key),'model':m.config.get('model','frame2'),
                  'panel_size':m.config.get('panel_size','7.3' if m.config.get('model')=='frame1' else '13.3'),
                  'width':{'7.1':1600,'7.3':800,'13.3':1600,'31.5':2560}[m.config.get('panel_size','7.3' if m.config.get('model')=='frame1' else '13.3')],
                  'height':{'7.1':1200,'7.3':480,'13.3':1200,'31.5':1440}[m.config.get('panel_size','7.3' if m.config.get('model')=='frame1' else '13.3')],
@@ -173,6 +174,8 @@ class Manager:
              'baby_retained_for_local_control':bool(self.local_key),
              'download_wait':self.data.get('last_download_wait',[]),
              'last_transfer':self.data.get('last_transfer',{}),
+             'last_official_delivery':dict(self.data.get('last_official_delivery',{})),
+             'automatic_cloud_retry_enabled':self.data.get('automatic_cloud_retry_enabled',True),
              'bluetooth_transfer_options':self.bluetooth_transfer_options(),
              'last_cloud_delivery':dict(self.data.get('last_cloud_delivery',{})),
              'archive_available':bool(self.data.get('last_archived_art')),
@@ -419,7 +422,7 @@ class Manager:
             self.data['last_cloud_storage_reported']=reported;await self.save()
             self.last_action='SwitchBot accepted the download request. Frame storage and screen are not verified.'
             self.publish('cloud_request_accepted')
-            if self.config.get('model','frame2')=='frame2' and self.config.get('panel_size')=='7.1' and self.connection_mode()=='wifi':
+            if self.config.get('model','frame2')=='frame2' and self.config.get('panel_size')=='7.1' and self.connection_mode()=='wifi' and self.data.get('automatic_cloud_retry_enabled',True):
                 delivery=self.data['last_cloud_delivery']
                 delivery.update(stage='selection_retry_scheduled',retry_due_at=time.time()+60)
                 await self.save()
@@ -455,7 +458,7 @@ class Manager:
         async with self.lock:
             if expected_delivery is not None:
                 if self.data.get('last_cloud_delivery') is not expected_delivery or expected_delivery.get('stage')!='selection_retry_scheduled':return
-                if self.connection_mode()!='wifi' or self.desired():
+                if not self.data.get('automatic_cloud_retry_enabled',True) or self.connection_mode()!='wifi' or self.desired():
                     expected_delivery['stage']='selection_retry_skipped'
                     await self.save()
                     self.last_action='Scheduled selection skipped because frame mode or notification changed'
@@ -859,6 +862,11 @@ class Manager:
                 self.data['art_override']=True;await self.save()
             self.publish('uploading')
             try:
+                if self.config.get('_official_cloud',{}).get('enabled') and self.connection_mode()=='wifi':
+                    if self.data.get('library_mode') or replace_index is not None or self.data.get('pending_replacement'):
+                        raise FrameError('Resolve library or replacement work before using official uploads')
+                    content=await self.hass.async_add_executor_job(jpeg_bytes,raw)
+                    return await OfficialCloud(self).submit(content)
                 if self.data.get('library_mode'):
                     if replace_index is not None:
                         raise FrameError('Library mode never pre-deletes an artwork; resume without replacement confirmation')
@@ -1080,6 +1088,14 @@ async def async_setup(hass,config):
         try:await target(call).select_image(call.data['index'])
         except FrameError as error:raise HomeAssistantError(str(error)) from None
     async def reconcile_registration(call):await target(call).reconcile_registration(call.data.get('confirm_rejected',False))
+    async def set_automatic_cloud_retry(call):
+        manager=target(call)
+        async with manager.lock:
+            manager.data['automatic_cloud_retry_enabled']=call.data['enabled']
+            await manager.save()
+        manager.publish(manager.status)
+    hass.services.async_register(DOMAIN,'set_automatic_cloud_retry',set_automatic_cloud_retry,schema=vol.Schema({
+        vol.Required('frame_id'):cv.slug,vol.Required('enabled'):cv.boolean}))
     async def retry_last_cloud_selection(call):
         try:await target(call).retry_last_cloud_selection()
         except FrameError as error:raise HomeAssistantError(str(error)) from None
@@ -1119,14 +1135,14 @@ async def async_setup(hass,config):
             if manager.desired():manager.schedule()
             else:
                 manager.last_action='Ready. Existing frame picture left unchanged.';manager.publish('ready')
-            Library(manager).queue_cleanup();Library(manager).queue_delivery()
+            Library(manager).queue_cleanup();Library(manager).queue_delivery();OfficialCloud(manager).queue()
     hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED,started)
     for manager in managers.values():manager.publish()
     if hasattr(hass.http,'async_register_static_paths'):
         from homeassistant.components.http import StaticPathConfig
         from homeassistant.components.frontend import add_extra_js_url
         await hass.http.async_register_static_paths([StaticPathConfig('/switchbot_frame_control/frame-upload-card.js',str(Path(__file__).parent/'frontend/frame-upload-card.js'),True)])
-        add_extra_js_url(hass,'/switchbot_frame_control/frame-upload-card.js?v=0.7.3-beta.6')
+        add_extra_js_url(hass,'/switchbot_frame_control/frame-upload-card.js?v=0.7.3-beta.8')
     return True
 
 
@@ -1139,6 +1155,8 @@ async def async_setup_entry(hass,entry):
             if entry.options[field]:settings[field]=entry.options[field]
             else:settings.pop(field,None)
     settings.update(_entry_id=entry.entry_id,_entry_seed=entry.data['seed'],_entry_local=entry.data.get('local'))
+    settings['_official_cloud']={'enabled':entry.options.get('official_wifi',False),
+        'token':entry.options.get('switchbot_api_token',''),'secret':entry.options.get('switchbot_api_secret','')}
     settings['_generation']={k:entry.options.get(k,'') for k in ('cloudflare_account_id','cloudflare_api_token')}
     settings=frame_configs({'frames':[settings]})[0]
     if settings['id'] in registry.managers or any(m.client.device==settings['device_id'] for m in registry.managers.values()):
@@ -1165,7 +1183,7 @@ async def async_setup_entry(hass,entry):
     # entry added while HA is already running reconciles only an active switch.
     if hass.is_running:
         if manager.desired():manager.schedule()
-        Library(manager).queue_cleanup();Library(manager).queue_delivery()
+        Library(manager).queue_cleanup();Library(manager).queue_delivery();OfficialCloud(manager).queue()
     return True
 
 async def async_unload_entry(hass,entry):

@@ -1,3 +1,7 @@
+## 0.7.3-beta.8
+
+Optional official Frame 2 Wi-Fi dashboard uploads, private OpenAPI options, bounded JPEG preparation and restart-safe status monitoring without automatic resends. Cloud-reported image changes are explicitly distinguished from physical verification. See docs/OFFICIAL-WIFI.md.
+
 # 0.7.3-beta.6 — Bluetooth diagnostic branch, 28 November 2026
 
 - Branch from beta.3; preserve its Wi-Fi upload and single delayed selection. Do not include the beta.4/5 confirmation experiments.

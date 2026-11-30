@@ -43,15 +43,21 @@
   "options": {
     "step": {
       "init": {
-        "title": "Notification and optional AI generation",
-        "description": "Cloudflare receives generation prompts using your account. Leave its fields empty to use uploaded photos only. Your token stays in Home Assistant.",
+        "title": "Notifications, generation and Wi-Fi uploads",
+        "description": "Optional official Wi-Fi uploads use your SwitchBot OpenAPI credentials. One upload is followed by status checks without automatic resending. Credentials are stored privately in Home Assistant.",
         "data": {
           "waterfall_entity": "Notification switch (blank disables)",
           "baby_image_file": "Notification image path",
           "cloudflare_account_id": "Cloudflare account ID (optional)",
-          "cloudflare_api_token": "Cloudflare Workers AI token (optional)"
+          "cloudflare_api_token": "Cloudflare Workers AI token (optional)",
+          "official_wifi": "Use official API for Frame 2 Wi-Fi uploads (experimental)",
+          "switchbot_api_token": "SwitchBot OpenAPI token",
+          "switchbot_api_secret": "SwitchBot OpenAPI secret"
         }
       }
+    },
+    "error": {
+      "official_credentials": "Official Wi-Fi requires Frame 2 and both SwitchBot OpenAPI credentials."
     }
   }
 }

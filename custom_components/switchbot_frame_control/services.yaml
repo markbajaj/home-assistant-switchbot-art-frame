@@ -203,3 +203,16 @@ set_library_mode:
         number:
           min: 1
           max: 255
+
+set_automatic_cloud_retry:
+  name: Set automatic cloud selection retry
+  description: Enable or disable the delayed selection retry for diagnostic uploads. Persists across restarts.
+  fields:
+    frame_id:
+      required: true
+      selector:
+        text:
+    enabled:
+      required: true
+      selector:
+        boolean:
